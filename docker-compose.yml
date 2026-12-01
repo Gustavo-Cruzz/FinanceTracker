@@ -1,0 +1,80 @@
+name: carteira-br
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: carteira
+      POSTGRES_USER: carteira
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U carteira -d carteira]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment: &backend-env
+      DB_HOST: db
+      DB_NAME: carteira
+      DB_USER: carteira
+      DB_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD}
+      PROXY_SHARED_SECRET: ${PROXY_SHARED_SECRET:?Execute python scripts/setup_env.py}
+      APP_USER: ${APP_USER:-admin}
+      APP_PASSWORD: ${APP_PASSWORD:?Defina APP_PASSWORD}
+      BRAPI_TOKEN: ${BRAPI_TOKEN:-}
+      CVM_CACHE_DIR: /app/data/cvm
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/Sao_Paulo}
+      APP_SYNC_HOUR: ${APP_SYNC_HOUR:-23}
+      BACKUP_OFFSITE_CONFIGURED: ${BACKUP_UPLOAD_URL_TEMPLATE:+1}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: [sh, -c, 'alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000']
+    healthcheck:
+      test: [CMD, python, -c, 'import urllib.request; urllib.request.urlopen("http://localhost:8000/healthz")']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      <<: *backend-env
+      BACKUP_UPLOAD_URL_TEMPLATE: ${BACKUP_UPLOAD_URL_TEMPLATE:-}
+      BACKUP_UPLOAD_AUTHORIZATION: ${BACKUP_UPLOAD_AUTHORIZATION:-}
+      BACKUP_KEY: ${BACKUP_KEY:-}
+    depends_on:
+      api:
+        condition: service_healthy
+    command: [python, -m, app.jobs.scheduler]
+    volumes:
+      - cvm_cache:/app/data/cvm
+      - encrypted_backups:/app/data/backups
+      - backup_keys:/app/keys
+    networks: [internal]
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    ports: ['127.0.0.1:${WEB_PORT:-3000}:3000']
+    environment:
+      API_INTERNAL_URL: http://api:8000
+      PROXY_SHARED_SECRET: ${PROXY_SHARED_SECRET:?Execute python scripts/setup_env.py}
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [internal]
+volumes:
+  postgres_data:
+  cvm_cache:
+  encrypted_backups:
+  backup_keys:
+networks:
+  internal:
+    driver: bridge

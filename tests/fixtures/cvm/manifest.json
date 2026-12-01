@@ -1,0 +1,62 @@
+[
+  {
+    "fixture": "itr_cia_aberta_2023.zip",
+    "source_url": "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/ITR/DADOS/itr_cia_aberta_2023.zip",
+    "source_sha256": "9e7c31f3208528bbac3d3c75e2e2468abd645faa22fa3de325736132b27aa668",
+    "companies_cvm": [
+      "9512",
+      "19348",
+      "17329"
+    ],
+    "rows": 12329,
+    "transformation": "Filtered only the listed CVM codes; original columns and values unchanged. ZIP recompressed."
+  },
+  {
+    "fixture": "dfp_cia_aberta_2023.zip",
+    "source_url": "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/DFP/DADOS/dfp_cia_aberta_2023.zip",
+    "source_sha256": "449331031acec7cadbe288f52c8216ef7b523e91c6a2102dc242f7b168c24345",
+    "companies_cvm": [
+      "9512",
+      "19348",
+      "17329"
+    ],
+    "rows": 3800,
+    "transformation": "Filtered only the listed CVM codes; original columns and values unchanged. ZIP recompressed."
+  },
+  {
+    "fixture": "itr_cia_aberta_2024.zip",
+    "source_url": "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/ITR/DADOS/itr_cia_aberta_2024.zip",
+    "source_sha256": "309ae5939090d9f1a7211ba8ce03753404697ddeaee22e628c25efddefdd02d5",
+    "companies_cvm": [
+      "9512",
+      "19348",
+      "17329"
+    ],
+    "rows": 12459,
+    "transformation": "Filtered only the listed CVM codes; original columns and values unchanged. ZIP recompressed."
+  },
+  {
+    "fixture": "dfp_cia_aberta_2024.zip",
+    "source_url": "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/DFP/DADOS/dfp_cia_aberta_2024.zip",
+    "source_sha256": "63e9b8dea9970b1b513df0ab1d8e45918dd772b85049d3295575c8c33ab15f3a",
+    "companies_cvm": [
+      "9512",
+      "19348",
+      "17329"
+    ],
+    "rows": 3811,
+    "transformation": "Filtered only the listed CVM codes; original columns and values unchanged. ZIP recompressed."
+  },
+  {
+    "fixture": "itr_cia_aberta_2025.zip",
+    "source_url": "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/ITR/DADOS/itr_cia_aberta_2025.zip",
+    "source_sha256": "478914e836f8d22f36612ce998d6450113b002caad91b1c3a0fe8280f7dccb2c",
+    "companies_cvm": [
+      "9512",
+      "19348",
+      "17329"
+    ],
+    "rows": 12457,
+    "transformation": "Filtered only the listed CVM codes; original columns and values unchanged. ZIP recompressed."
+  }
+]

@@ -1,0 +1,38 @@
+[
+  {
+    "fixture": "catalog.json",
+    "source": "https://www3.bcb.gov.br/ifdata/rest/relatorios2025a2030",
+    "source_sha256": "b8977d383e4ea51f56ed391571aca7af1c109b83b9c17ceef8b926841d658206",
+    "transformation": "Filtered period 202606, individual CNPJ root 60872504, prudential institution 1000080099, required column metadata. Original fields and exact numeric values retained."
+  },
+  {
+    "fixture": "cadastro202606_1006.json",
+    "source": "https://www3.bcb.gov.br/ifdata/rest/arquivos?nomeArquivo=ifdata_2025_2030//202606/cadastro202606_1006.json",
+    "source_sha256": "65c4f70679aae9fb0866b50f930466d850383deb4df67f6a4c4b3ed9ed126e69",
+    "transformation": "Filtered period 202606, individual CNPJ root 60872504, prudential institution 1000080099, required column metadata. Original fields and exact numeric values retained."
+  },
+  {
+    "fixture": "cadastro202606_1009.json",
+    "source": "https://www3.bcb.gov.br/ifdata/rest/arquivos?nomeArquivo=ifdata_2025_2030//202606/cadastro202606_1009.json",
+    "source_sha256": "16894c0d6a6ddb6ec62df8c79de3ff2db91edd5c3d03ea3661551c9f32653a52",
+    "transformation": "Filtered period 202606, individual CNPJ root 60872504, prudential institution 1000080099, required column metadata. Original fields and exact numeric values retained."
+  },
+  {
+    "fixture": "info202606.json",
+    "source": "https://www3.bcb.gov.br/ifdata/rest/arquivos?nomeArquivo=ifdata_2025_2030//202606/info202606.json",
+    "source_sha256": "7493e647feff953cb74c45a1d45b823c4660717e750879e3475923fd4a142098",
+    "transformation": "Filtered period 202606, individual CNPJ root 60872504, prudential institution 1000080099, required column metadata. Original fields and exact numeric values retained."
+  },
+  {
+    "fixture": "dados202606_3.json",
+    "source": "https://www3.bcb.gov.br/ifdata/rest/arquivos?nomeArquivo=ifdata_2025_2030//202606/dados202606_3.json",
+    "source_sha256": "4404c6186ac6febb122078dd40dd02e51041100e54c5e0ac4cc5fc7e337a9275",
+    "transformation": "Filtered period 202606, individual CNPJ root 60872504, prudential institution 1000080099, required column metadata. Original fields and exact numeric values retained."
+  },
+  {
+    "fixture": "dados202606_5.json",
+    "source": "https://www3.bcb.gov.br/ifdata/rest/arquivos?nomeArquivo=ifdata_2025_2030//202606/dados202606_5.json",
+    "source_sha256": "a2b28dff2b82883135326c74a8bcb477b5937379da8b17a8d964c0934c07c3ad",
+    "transformation": "Filtered period 202606, individual CNPJ root 60872504, prudential institution 1000080099, required column metadata. Original fields and exact numeric values retained."
+  }
+]

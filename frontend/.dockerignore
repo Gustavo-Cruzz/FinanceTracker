@@ -1,0 +1,12 @@
+node_modules
+.next
+.env*
+*.db
+*.sqlite*
+*.sql
+*.dump*
+*.fernet
+*.key
+*.pem
+test-results
+playwright-report

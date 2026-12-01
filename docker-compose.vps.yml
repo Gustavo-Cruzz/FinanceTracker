@@ -1,0 +1,20 @@
+services:
+  web:
+    environment:
+      APP_ORIGIN: https://${APP_DOMAIN:?Defina APP_DOMAIN para HTTPS}
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ['80:80','443:443','443:443/udp']
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Defina APP_DOMAIN}
+      CADDY_EMAIL: ${CADDY_EMAIL:?Defina CADDY_EMAIL}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [web]
+    networks: [internal]
+volumes:
+  caddy_data:
+  caddy_config:

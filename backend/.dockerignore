@@ -1,0 +1,12 @@
+__pycache__
+*.pyc
+*.db
+*.sqlite*
+*.sql
+*.dump*
+*.fernet
+.env*
+*.key
+*.pem
+backups
+.pytest_cache
