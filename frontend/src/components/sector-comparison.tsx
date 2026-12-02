@@ -14,6 +14,19 @@ const LABELS: Record<string, string> = {roe: 'ROE', roic: 'ROIC', net_margin: 'M
 const LOWER_IS_BETTER = new Set(['net_debt_ebitda']);
 const format = (value: string | null, code: string) => (value === null ? '—' : code === 'net_debt_ebitda' ? decimal(value) + '×' : ratioPercent(value));
 
+function Sample({row}: {row: Metric}) {
+  const total = Math.max(row.eligible_peers, row.sample_count);
+  const shown = Math.min(total, 12);
+  return (
+    <span className="sample-dots" title={`${row.sample_count} de ${total} empresas com dado válido`}>
+      <span aria-hidden="true">
+        {Array.from({length: shown}, (_, i) => <i key={i} className={i < Math.round((row.sample_count / (total || 1)) * shown) ? 'on' : ''} />)}
+      </span>
+      <small>{row.sample_count} de {total} válidos{row.excluded_count ? ` · ${row.excluded_count} excluídos` : ''}</small>
+    </span>
+  );
+}
+
 function verdict(row: Metric) {
   if (row.company_value === null || row.median === null || row.sample_count < 3) return null;
   const better = LOWER_IS_BETTER.has(row.metric_code) ? Number(row.company_value) < Number(row.median) : Number(row.company_value) > Number(row.median);
@@ -47,26 +60,31 @@ export default function SectorComparison({api, companyId}: {api: Api; companyId:
       ) : (
         <>
           <p className="muted">
-            Comparação com as demais companhias abertas do setor <b>{data.sector}</b> na CVM, no balanço de {dateBR(data.reference_date)}. A mediana exige pelo menos três empresas com dados.
+            {data.sector} · companhias abertas na CVM com balanço consolidado de {dateBR(data.reference_date)} · a mediana exige pelo menos três empresas com dado válido.
           </p>
           {data.stale ? <p className="data-warning">Comparação com dados antigos.</p> : null}
-          <table>
+          {data.metrics.every(m => m.sample_count < 3) ? (
+            <p className="callout-warn">
+              <b>Ainda sem mediana confiável.</b> Em cada indicador, menos de três empresas do setor têm dado válido. Até a amostra crescer, use a régua dos critérios acima como referência.
+            </p>
+          ) : null}
+          <table className="sector-table">
             <thead>
-              <tr><th>Indicador</th><th className="num">Empresa</th><th className="num">Mediana do setor</th><th>Posição</th><th className="num">Empresas</th><th /></tr>
+              <tr><th>Indicador</th><th className="num">Empresa</th><th className="num">Mediana do setor</th><th>Pares com dado válido</th><th /></tr>
             </thead>
             <tbody>
               {data.metrics.map(row => (
-                <tr key={row.metric_code}>
+                <tr key={row.metric_code} className={selected === row.metric_code ? 'selected' : ''}>
                   <td>{LABELS[row.metric_code] ?? row.metric_code}</td>
-                  <td className="num">{format(row.company_value, row.metric_code)}</td>
-                  <td className="num">{row.sample_count < 3 ? 'Amostra pequena' : format(row.median, row.metric_code)}</td>
-                  <td>{verdict(row)}</td>
-                  <td className="num">{row.sample_count}</td>
-                  <td><button type="button" onClick={() => { setSelected(row.metric_code); setAudit(null); }}>Ver empresas</button></td>
+                  <td className="num"><b>{format(row.company_value, row.metric_code)}</b></td>
+                  <td className="num">{row.sample_count < 3 ? <span className="muted">amostra pequena</span> : <>{format(row.median, row.metric_code)}<small>{verdict(row)}</small></>}</td>
+                  <td><Sample row={row} /></td>
+                  <td className="num"><button type="button" aria-expanded={selected === row.metric_code} onClick={() => { setSelected(selected === row.metric_code ? null : row.metric_code); setAudit(null); }}>{selected === row.metric_code ? 'Fechar' : 'Ver amostra'}</button></td>
                 </tr>
               ))}
             </tbody>
           </table>
+          <p className="muted">A empresa analisada não entra na mediana. O setor cadastral é amplo e pode reunir perfis operacionais diferentes. Valuation dos pares não é coletado.</p>
           {metric ? (
             <>
               <h3>{LABELS[metric.metric_code]}: empresas comparadas</h3>

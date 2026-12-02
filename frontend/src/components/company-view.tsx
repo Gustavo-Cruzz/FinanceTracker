@@ -9,6 +9,8 @@ import {AssetLogo} from './positions-table';
 import FundamentalView from './fundamental-view';
 import HealthPanel from './health-panel';
 import CompanyAccounting from './company-panel';
+import FundamentalsHistory from './fundamentals-history';
+import BarChart from './bar-chart';
 
 type Quote = {
   quote: {price: string; change: string | null; change_percent: string | null; previous_close: string | null; day_high: string | null; day_low: string | null; week52_high: string | null; week52_low: string | null; volume: string | null; market_cap: string | null; quote_time: string; short_name: string | null; logo_url: string | null} | null;
@@ -26,7 +28,7 @@ const RANGES = [
   {label: 'Máx', days: 100000},
 ];
 
-function PriceHistory({api, ticker}: {api: Api; ticker: string}) {
+function PriceHistory({api, ticker, averagePrice}: {api: Api; ticker: string; averagePrice?: string}) {
   const [range, setRange] = useState(92);
   const {data} = useResource<PriceRow[]>(api, `assets/${ticker}/prices`);
   const byDate = new Map<string, PriceRow>();
@@ -54,7 +56,21 @@ function PriceHistory({api, ticker}: {api: Api; ticker: string}) {
       {rows.length >= 2 ? (
         <>
           <p className={`period-change ${tone(change)}`}>{percent(change, {signed: true})} no período</p>
-          <LineChart label={`Cotação de ${ticker}`} dates={rows.map(r => r.date)} series={[{label: ticker, values, color: '#16877e', area: true}]} format={v => money(v)} height={220} />
+          <LineChart
+            label={`Cotação de ${ticker}`}
+            dates={rows.map(r => r.date)}
+            series={[
+              {label: ticker, values, color: '#16877e', area: true},
+              ...(averagePrice ? [{label: 'Seu preço médio', values: rows.map(() => Number(averagePrice)), color: '#d0813a', dashed: true}] : []),
+            ]}
+            format={v => money(v)}
+            height={220}
+          />
+          {averagePrice && values.length ? (
+            <p className="muted">
+              Cotação {Number(values.at(-1)) >= Number(averagePrice) ? 'acima' : 'abaixo'} do seu preço médio de {money(averagePrice)}.
+            </p>
+          ) : null}
         </>
       ) : (
         <p className="muted">O gráfico aparece com pelo menos dois fechamentos. {data?.length ? `Última cotação: ${money(data[0].close)} em ${dateBR(data[0].date)}.` : ''}</p>
@@ -74,6 +90,13 @@ function DividendsPanel({api, ticker, position}: {api: Api; ticker: string; posi
       </section>
     );
   }
+  const years = new Map<string, number>();
+  for (const d of data.items) {
+    const year = (d.ex_date ?? d.payment_date ?? '').slice(0, 4);
+    if (year) years.set(year, (years.get(year) ?? 0) + Number(d.rate));
+  }
+  const thisYear = String(new Date().getFullYear());
+  const bars = [...years.entries()].sort(([a], [b]) => a.localeCompare(b)).slice(-6).map(([year, total]) => ({label: year, value: total, color: year === thisYear ? '#7cc4bb' : '#16877e', note: year === thisYear ? 'ano em andamento' : undefined}));
   return (
     <section className="table">
       <h2>Proventos</h2>
@@ -82,6 +105,12 @@ function DividendsPanel({api, ticker, position}: {api: Api; ticker: string; posi
         {position?.income_12m ? <div><span>Sua renda estimada (12 meses)</span><strong>{money(position.income_12m)}</strong></div> : null}
         {position?.dividend_yield ? <div><span>Dividend yield</span><strong>{percent(position.dividend_yield)}</strong></div> : null}
       </div>
+      {bars.length >= 2 ? (
+        <>
+          <h3>Proventos por ação, por ano (data-com)</h3>
+          <BarChart bars={bars} format={v => money(v)} label="Proventos por ação por ano" />
+        </>
+      ) : null}
       <table>
         <thead>
           <tr><th>Tipo</th><th className="num">Valor por ação</th><th>Data-com</th><th>Pagamento</th></tr>
@@ -166,8 +195,9 @@ export default function CompanyView({api, positions, ticker, onSelect}: {api: Ap
       </div>
       {tab === 'overview' ? (
         <>
-          <PriceHistory api={api} ticker={ticker} />
+          <PriceHistory api={api} ticker={ticker} averagePrice={position.average_price} />
           <FundamentalView api={api} ticker={ticker} />
+          <FundamentalsHistory api={api} companyId={position.company_id} />
           <DividendsPanel api={api} ticker={ticker} position={position} />
         </>
       ) : null}

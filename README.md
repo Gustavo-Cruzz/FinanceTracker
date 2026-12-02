@@ -103,7 +103,7 @@ A tela Saúde compara indicadores com pares do mesmo setor cadastral CVM, data-b
 
 A verificação inclui 60 testes Python, Compose/PostgreSQL, fontes reais de três setores, restauração de backup e testes de navegador desktop/celular. Evidências e limites: [docs/requirements-checklist.md](docs/requirements-checklist.md) e [docs/qa/REPORT.md](docs/qa/REPORT.md).
 
-Não exponha a instalação diretamente na internet: a autenticação Basic da API exige HTTPS quando utilizada remotamente. As credenciais de login ficam no `sessionStorage` da aba: sobrevivem a um recarregamento, mas são apagadas ao sair ou fechar a aba. Não há apuração tributária, operações individuais, proventos atribuídos ou rentabilidade histórica.
+Não exponha a instalação diretamente na internet: a autenticação Basic da API exige HTTPS quando utilizada remotamente. Com "Manter conectado neste navegador" (padrão), as credenciais ficam no `localStorage` e sobrevivem a recarregamentos e ao fechamento do navegador até você clicar em Sair; sem essa opção, ficam no `sessionStorage` da aba. Não use "Manter conectado" em computadores compartilhados. Não há apuração tributária, operações individuais, proventos atribuídos ou rentabilidade histórica.
 
 ## Desenvolvimento e testes
 

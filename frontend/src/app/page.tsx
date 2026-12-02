@@ -6,12 +6,40 @@ import Dashboard from '../components/dashboard';
 import PositionsManager from '../components/positions-manager';
 import CompanyView from '../components/company-view';
 import Admin from '../components/admin';
+import Compare from '../components/compare';
 
 const SESSION_KEY = 'carteira-br-session';
+
+// "Manter conectado" keeps the credential in localStorage (survives closing the browser);
+// otherwise it lives in sessionStorage (survives reloads of the same tab only).
+function savedSession() {
+  try {
+    return localStorage.getItem(SESSION_KEY) ?? sessionStorage.getItem(SESSION_KEY);
+  } catch {
+    return null;
+  }
+}
+function saveSession(credential: string, remember: boolean) {
+  try {
+    (remember ? localStorage : sessionStorage).setItem(SESSION_KEY, credential);
+    (remember ? sessionStorage : localStorage).removeItem(SESSION_KEY);
+  } catch {
+    /* storage blocked: the session lasts until the page is reloaded */
+  }
+}
+function clearSession() {
+  try {
+    localStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(SESSION_KEY);
+  } catch {
+    /* nothing stored */
+  }
+}
 const VIEWS = [
   {key: 'visao-geral', label: 'Visão geral'},
   {key: 'carteira', label: 'Carteira'},
   {key: 'empresa', label: 'Empresas'},
+  {key: 'comparar', label: 'Comparar'},
   {key: 'admin', label: 'Administração'},
 ];
 
@@ -20,7 +48,7 @@ function readRoute(): {view: string; ticker: string | null} {
   return {view: VIEWS.some(v => v.key === view) ? view : 'visao-geral', ticker: ticker ? decodeURIComponent(ticker).toUpperCase() : null};
 }
 
-function Login({onLogin, error, busy}: {onLogin: (user: string, password: string) => void; error: string; busy: boolean}) {
+function Login({onLogin, error, busy}: {onLogin: (user: string, password: string, remember: boolean) => void; error: string; busy: boolean}) {
   return (
     <main className="login">
       <div className="brand">
@@ -33,11 +61,12 @@ function Login({onLogin, error, busy}: {onLogin: (user: string, password: string
         onSubmit={e => {
           e.preventDefault();
           const form = new FormData(e.currentTarget);
-          onLogin(String(form.get('user')), String(form.get('password')));
+          onLogin(String(form.get('user')), String(form.get('password')), form.get('remember') === 'on');
         }}
       >
         <label>Usuário<input name="user" autoComplete="username" required defaultValue="admin" /></label>
         <label>Senha<input name="password" type="password" autoComplete="current-password" required /></label>
+        <label className="remember"><input name="remember" type="checkbox" defaultChecked /> Manter conectado neste navegador</label>
         <button className="primary" disabled={busy}>{busy ? 'Entrando…' : 'Entrar na carteira'}</button>
       </form>
       {error ? <p className="error" role="alert">{error}</p> : null}
@@ -58,7 +87,7 @@ export default function Home() {
   const [refreshing, setRefreshing] = useState(false);
 
   const logout = useCallback(() => {
-    sessionStorage.removeItem(SESSION_KEY);
+    clearSession();
     setCredential(null);
     setPortfolio(null);
     setStatus(null);
@@ -81,7 +110,7 @@ export default function Home() {
     setRoute(readRoute());
     const onHash = () => setRoute(readRoute());
     window.addEventListener('hashchange', onHash);
-    const saved = sessionStorage.getItem(SESSION_KEY);
+    const saved = savedSession();
     if (saved) setCredential(saved);
     else setReady(true);
     return () => window.removeEventListener('hashchange', onHash);
@@ -103,13 +132,13 @@ export default function Home() {
     return () => clearInterval(timer);
   }, [api, load, status?.initial_sync_pending]);
 
-  async function login(user: string, password: string) {
+  async function login(user: string, password: string, remember: boolean) {
     setBusy(true);
     setError('');
     const encoded = btoa(unescape(encodeURIComponent(`${user}:${password}`)));
     try {
       await load(createApi(encoded, () => undefined));
-      sessionStorage.setItem(SESSION_KEY, encoded);
+      saveSession(encoded, remember);
       setCredential(encoded);
     } catch (e) {
       setError((e as Error).message);
@@ -141,6 +170,24 @@ export default function Home() {
   }
 
   if (!ready) return <main className="login"><p role="status">Carregando…</p></main>;
+  if (api && !portfolio && error) {
+    // Saved session, but the API failed for a reason other than the credential (401 logs out).
+    return (
+      <main className="login">
+        <p className="error" role="alert">{error}</p>
+        <button
+          className="primary"
+          onClick={() => {
+            setError('');
+            load(api).catch(e => setError((e as Error).message));
+          }}
+        >
+          Tentar novamente
+        </button>
+        <button onClick={logout}>Sair</button>
+      </main>
+    );
+  }
   if (!api || !portfolio) return <Login onLogin={login} error={error} busy={busy} />;
 
   const selected = route.ticker ?? portfolio.positions[0]?.ticker ?? '';
@@ -182,6 +229,7 @@ export default function Home() {
         {route.view === 'visao-geral' ? <Dashboard api={api} portfolio={portfolio} health={health} status={status} onOpen={t => navigate('empresa', t)} onNavigate={v => navigate(v)} refreshing={refreshing} onRefreshQuotes={refreshQuotes} /> : null}
         {route.view === 'carteira' ? <PositionsManager api={api} portfolio={portfolio} onChanged={() => load(api)} onOpen={t => navigate('empresa', t)} /> : null}
         {route.view === 'empresa' ? <CompanyView key={selected} api={api} positions={portfolio.positions} ticker={selected} onSelect={t => navigate('empresa', t)} /> : null}
+        {route.view === 'comparar' ? <Compare api={api} positions={portfolio.positions} onOpen={t => navigate('empresa', t)} /> : null}
         {route.view === 'admin' ? <Admin api={api} status={status} onReloadStatus={() => load(api).catch(e => setError((e as Error).message))} /> : null}
       </main>
     </div>
