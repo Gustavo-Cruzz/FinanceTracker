@@ -1,32 +1,189 @@
 'use client';
-import {useState} from 'react';
-import {investedPreview} from '../lib/decimal-preview';
-import PortfolioChart from '../components/portfolio-chart';
-import CompanyPanel from '../components/company-panel';
-import HealthPanel from '../components/health-panel';
-import RulesEditor from '../components/rules-editor';
-import OperationsPanel from '../components/operations-panel';
-type Position={id:number;ticker:string;company_id:number;company:string;quantity:string;average_price:string;invested:string;price:string|null;price_date:string|null;source:string|null;stale:boolean;market_value:string|null;unrealized_gain:string|null;allocation_percent:string|null};
-type Portfolio={positions:Position[];invested:string;market_value:string|null;known_market_value:string;unrealized_gain:string|null;complete:boolean};
-const money=(v:string|null)=>v===null?'Indisponível':Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-export default function Home(){
- const [snapshots,setSnapshots]=useState<{id:number;snapshot_date:string;captured_at:string;market_value:string|null;invested:string;unrealized_gain:string|null;complete:boolean}[]>([]); const [healthSummary,setHealthSummary]=useState<{company_id:number;tickers:string[];classification:string;score:string|null;alerts:{code:string;message:string;severity:string}[];stale:boolean}[]>([]); const [draft,setDraft]=useState({quantity:'',average:''}); const [auth,setAuth]=useState(''); const [portfolio,setPortfolio]=useState<Portfolio|null>(null); const [tab,setTab]=useState('Dashboard'); const [error,setError]=useState(''); const [busy,setBusy]=useState(false); const [jobs,setJobs]=useState<Record<string,unknown>[]>([]); const [sources,setSources]=useState<{schedule:string;free_plan_note:string;sources:{name:string;purpose:string;url:string;token_configured?:boolean}[]}|null>(null); const [editing,setEditing]=useState<Position|null>(null);
- async function api(path:string,method='GET',body?:unknown,credential=auth){const response=await fetch(`/api/v1/${path}`,{method,headers:{Authorization:`Basic ${credential}`,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});if(!response.ok){const message=await response.json();throw new Error(typeof message.detail==='string'?message.detail:'Verifique os campos informados.')}return response.status===204?null:response.json();}
- async function load(credential=auth){const [portfolio,health,snapshots]=await Promise.all([api('portfolio','GET',undefined,credential),api('portfolio/health','GET',undefined,credential).catch(()=>null),api('portfolio/snapshots','GET',undefined,credential).catch(()=>[])]);setSnapshots(snapshots);setPortfolio(portfolio);setHealthSummary(health??[]);if(health===null)setError('Avaliações indisponíveis. Consulte Administração para verificar as tarefas.');}
- async function login(event:React.FormEvent<HTMLFormElement>){event.preventDefault();setBusy(true);setError('');const form=new FormData(event.currentTarget);const credential=btoa(unescape(encodeURIComponent(`${form.get('user')}:${form.get('password')}`)));try{await load(credential);setAuth(credential);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
- async function save(event:React.FormEvent<HTMLFormElement>){event.preventDefault();const element=event.currentTarget;setBusy(true);setError('');const form=new FormData(element);try{await api(editing?`positions/${editing.id}`:'positions',editing?'PATCH':'POST',{...(!editing?{ticker:String(form.get('ticker')).toUpperCase()}:{}),quantity:form.get('quantity'),average_price:form.get('average_price')});setEditing(null);setDraft({quantity:'',average:''});await load();element.reset();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
- async function remove(p:Position){if(!confirm(`Excluir a posição ${p.ticker}?`))return;try{await api(`positions/${p.id}`,'DELETE');await load();}catch(e){setError((e as Error).message);}}
- async function navigate(name:string){setTab(name);setError('');if(name==='Administração'){try{const [jobs,sources]=await Promise.all([api('jobs'),api('sources')]);setJobs(jobs);setSources(sources);}catch(e){setError((e as Error).message);}}}
- if(!portfolio)return <main className="login"><div className="brand"><span className="brand-mark" aria-hidden="true">◫</span><span>Carteira <b>BR</b></span></div><h1>Um olhar atento<br/>ao seu patrimônio.</h1><p>Acompanhe suas ações, os resultados e a saúde das empresas.</p><form onSubmit={login}><label>Usuário<input name="user" autoComplete="username" required defaultValue="admin"/></label><label>Senha<input name="password" type="password" autoComplete="current-password" required/></label><button disabled={busy}>{busy?'Entrando…':'Entrar na carteira'}</button></form>{error?<p role="alert">{error}</p>:null}</main>;
- return <div className="shell"><aside><div className="brand"><span className="brand-mark" aria-hidden="true">◫</span><span>Carteira <b>BR</b></span></div><p>Seu patrimônio, em perspectiva.</p><nav>{['Dashboard','Minha carteira','Detalhes da empresa','Saúde financeira','Administração'].map(name=><button key={name} aria-current={tab===name?'page':undefined} className={tab===name?'selected':''} onClick={()=>navigate(name)}>{name}</button>)}</nav><button onClick={()=>{setAuth('');setPortfolio(null);}}>Sair</button><small>Carteira privada<br/>Ações brasileiras</small></aside><main><header><span>Seu espaço de investimentos</span><span className="header-status"><i/> Dados de fechamento B3</span></header><h1>{tab}</h1>{error?<p className="error" role="alert">{error}</p>:null}
- {tab==='Dashboard'?<><p className="page-intro">Uma visão clara das suas posições e das empresas que você acompanha.</p><section className="totals"><article><h2>Patrimônio</h2><strong>{money(portfolio.market_value)}</strong>{!portfolio.complete?<small>Valor com cotação: {money(portfolio.known_market_value)}</small>:null}</article><article><h2>Capital investido</h2><strong>{money(portfolio.invested)}</strong></article><article><h2>Valorização não realizada</h2><strong>{money(portfolio.unrealized_gain)}</strong></article></section><div className="dashboard-grid"><section className="chart-panel"><div className="section-heading"><div><h2>Evolução do patrimônio</h2><p className="muted">Acompanhe suas capturas diárias</p></div><span className="pill">Histórico</span></div><PortfolioChart snapshots={snapshots}/></section><section className="allocation-panel"><div className="section-heading"><div><h2>Composição da carteira</h2><p className="muted">Participação por ativo</p></div><span className="pill">{portfolio.positions.length} ativos</span></div>{portfolio.complete&&portfolio.positions.length?<ul className="allocation-list">{portfolio.positions.map(position=><li key={position.id}><span>{position.ticker}</span><progress max={100} value={Number(position.allocation_percent??0)} aria-label={`Alocação de ${position.ticker}`}/><span>{Number(position.allocation_percent??0).toLocaleString('pt-BR',{maximumFractionDigits:2})}%</span></li>)}</ul>:<p>A alocação aparecerá quando todas as posições tiverem cotação.</p>}</section></div><section><h2>Saúde e alertas das empresas</h2>{healthSummary.map(company=><div className="company-health-row" key={company.company_id}><strong>{company.tickers.join(', ')}: {company.score===null?'Não avaliado':`${Number(company.score).toFixed(2)} / 100 · ${company.classification}`}</strong>{company.alerts.map(alert=><p className={alert.severity==='critical'?'critical-text':''} key={alert.code}>{alert.message}</p>)}{company.stale?<small>Dados incompletos, desatualizados ou aguardando avaliação.</small>:null}</div>)}{!healthSummary.length?<p>A saúde das empresas aparecerá após o cadastro da carteira e a atualização dos dados.</p>:null}</section><section><h2>Atenção aos dados</h2>{portfolio.positions.filter(p=>p.stale).map(p=><p key={p.id}>{p.ticker}: {p.price_date?`cotação de ${p.price_date}, possivelmente atrasada`:'aguardando primeira cotação'}.</p>)}{portfolio.positions.length===0?<p>Cadastre sua primeira ação em Minha carteira para começar.</p>:null}<p className="muted">Dividendos recebidos e lucro realizado não são calculados no cadastro agregado.</p></section></>:null}
- {tab==='Dashboard'&&snapshots.length?<section className="table"><h2>Histórico da carteira</h2><p className="muted">Capturas das quantidades cadastradas, sem reconstrução de compras e vendas. Mudanças de posição afetam os totais; esta tabela não mede rentabilidade histórica.</p><table><thead><tr><th>Referência</th><th>Capturado em</th><th>Investido</th><th>Patrimônio</th><th>Valorização não realizada</th></tr></thead><tbody>{snapshots.slice(0,12).map(row=><tr key={row.id}><td>{row.snapshot_date}</td><td>{new Date(row.captured_at).toLocaleString('pt-BR')}</td><td>{money(row.invested)}</td><td>{money(row.market_value)}</td><td>{money(row.unrealized_gain)}</td></tr>)}</tbody></table></section>:null}
- {tab==='Minha carteira'?<section><h2>{editing?`Editar ${editing.ticker}`:'Adicionar posição'}</h2><form className="position-form" onChange={event=>{const values=new FormData(event.currentTarget);setDraft({quantity:String(values.get('quantity')??''),average:String(values.get('average_price')??'')});}} onSubmit={save} key={editing?.id??'new'}>{!editing?<label>Ativo<input name="ticker" placeholder="PETR4" pattern="[A-Za-z][A-Za-z0-9]{3}[3-8]" required/></label>:null}<label>Quantidade<input name="quantity" type="number" step="0.00000001" min="0.00000001" defaultValue={editing?.quantity} required/></label><label>Preço médio (R$)<input name="average_price" type="number" step="0.00000001" min="0" defaultValue={editing?.average_price} required/></label><button disabled={busy}>{busy?'Salvando…':'Salvar posição'}</button>{editing?<button type="button" onClick={()=>{setEditing(null);setDraft({quantity:'',average:''});}}>Cancelar</button>:null}</form><p className="investment-preview">Capital investido informado: <strong>{investedPreview(draft.quantity,draft.average)??'Preencha quantidade e preço médio'}</strong></p></section>:null}
- {['Dashboard','Minha carteira'].includes(tab)?<section className="table"><h2>Suas posições</h2><table><thead><tr>{['Ativo','Quantidade','Preço médio','Cotação','Valor atual','Alocação',''].map((h,i)=><th key={i}>{h}</th>)}</tr></thead><tbody>{portfolio.positions.map(p=><tr key={p.id}><td><b>{p.ticker}</b><small>{p.price_date??'Sem cotação'}{p.source?` · ${p.source}`:''}</small></td><td>{Number(p.quantity).toLocaleString('pt-BR')}</td><td>{money(p.average_price)}</td><td>{money(p.price)}</td><td>{money(p.market_value)}</td><td>{p.allocation_percent?`${Number(p.allocation_percent).toFixed(1)}%`:'—'}</td><td><button onClick={()=>{setEditing(p);setDraft({quantity:p.quantity,average:p.average_price});setTab('Minha carteira');}}>Editar</button><button className="delete" onClick={()=>remove(p)}>Excluir</button></td></tr>)}</tbody></table></section>:null}
- {tab==='Administração'?<section><h2>Fontes de dados</h2>{sources?<><p>{sources.schedule}</p>{sources.sources.map(source=><p key={source.name}><a href={source.url} target="_blank" rel="noreferrer">{source.name}</a>: {source.purpose}{source.token_configured!==undefined?` · Token ${source.token_configured?'configurado':'não configurado'}`:''}</p>)}<p className="muted">{sources.free_plan_note}</p></>:null}<h2>Sincronizações</h2>{jobs.length?jobs.map(j=><p key={String(j.id)}>{String(j.job_type)}: {String(j.status)} — {String(j.started_at)} {j.error_message?String(j.error_message):''}</p>):<p>Nenhuma execução registrada.</p>}</section>:null}
- {tab==='Detalhes da empresa'?<CompanyPanel positions={portfolio.positions} auth={auth}/>:null}
- {tab==='Administração'?<OperationsPanel auth={auth}/>:null}
- {tab==='Administração'?<RulesEditor auth={auth}/>:null}
- {tab==='Saúde financeira'?<HealthPanel positions={portfolio.positions} auth={auth} onRefresh={()=>{void load().catch(e=>setError(e.message));}}/>:null}
- </main></div>
+import {useCallback, useEffect, useMemo, useState} from 'react';
+import {createApi, type Api} from '../lib/api';
+import type {HealthSummary, Portfolio, Status} from '../lib/types';
+import Dashboard from '../components/dashboard';
+import PositionsManager from '../components/positions-manager';
+import CompanyView from '../components/company-view';
+import Admin from '../components/admin';
+
+const SESSION_KEY = 'carteira-br-session';
+const VIEWS = [
+  {key: 'visao-geral', label: 'Visão geral'},
+  {key: 'carteira', label: 'Carteira'},
+  {key: 'empresa', label: 'Empresas'},
+  {key: 'admin', label: 'Administração'},
+];
+
+function readRoute(): {view: string; ticker: string | null} {
+  const [view, ticker] = window.location.hash.replace(/^#\/?/, '').split('/');
+  return {view: VIEWS.some(v => v.key === view) ? view : 'visao-geral', ticker: ticker ? decodeURIComponent(ticker).toUpperCase() : null};
+}
+
+function Login({onLogin, error, busy}: {onLogin: (user: string, password: string) => void; error: string; busy: boolean}) {
+  return (
+    <main className="login">
+      <div className="brand">
+        <span className="brand-mark" aria-hidden="true">◫</span>
+        <span>Carteira <b>BR</b></span>
+      </div>
+      <h1>Um olhar atento<br />ao seu patrimônio.</h1>
+      <p>Acompanhe suas ações, os resultados e a saúde das empresas.</p>
+      <form
+        onSubmit={e => {
+          e.preventDefault();
+          const form = new FormData(e.currentTarget);
+          onLogin(String(form.get('user')), String(form.get('password')));
+        }}
+      >
+        <label>Usuário<input name="user" autoComplete="username" required defaultValue="admin" /></label>
+        <label>Senha<input name="password" type="password" autoComplete="current-password" required /></label>
+        <button className="primary" disabled={busy}>{busy ? 'Entrando…' : 'Entrar na carteira'}</button>
+      </form>
+      {error ? <p className="error" role="alert">{error}</p> : null}
+    </main>
+  );
+}
+
+export default function Home() {
+  const [credential, setCredential] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const [route, setRoute] = useState<{view: string; ticker: string | null}>({view: 'visao-geral', ticker: null});
+  const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
+  const [health, setHealth] = useState<HealthSummary[]>([]);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const logout = useCallback(() => {
+    sessionStorage.removeItem(SESSION_KEY);
+    setCredential(null);
+    setPortfolio(null);
+    setStatus(null);
+  }, []);
+  const api: Api | null = useMemo(() => (credential ? createApi(credential, logout) : null), [credential, logout]);
+
+  const load = useCallback(async (client: Api) => {
+    const [portfolioData, healthData, statusData] = await Promise.all([
+      client<Portfolio>('portfolio'),
+      client<HealthSummary[]>('portfolio/health').catch(() => null),
+      client<Status>('status').catch(() => null),
+    ]);
+    setPortfolio(portfolioData);
+    setHealth(healthData ?? []);
+    if (statusData) setStatus(statusData);
+  }, []);
+
+  // Restore the session (per tab) and the route from the URL.
+  useEffect(() => {
+    setRoute(readRoute());
+    const onHash = () => setRoute(readRoute());
+    window.addEventListener('hashchange', onHash);
+    const saved = sessionStorage.getItem(SESSION_KEY);
+    if (saved) setCredential(saved);
+    else setReady(true);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  useEffect(() => {
+    if (!api) return;
+    load(api)
+      .catch(e => setError((e as Error).message))
+      .finally(() => setReady(true));
+  }, [api, load]);
+
+  // Keep values fresh while the tab is visible: local reads only, no provider quota is spent.
+  useEffect(() => {
+    if (!api) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') load(api).catch(() => undefined);
+    }, status?.initial_sync_pending ? 20000 : 120000);
+    return () => clearInterval(timer);
+  }, [api, load, status?.initial_sync_pending]);
+
+  async function login(user: string, password: string) {
+    setBusy(true);
+    setError('');
+    const encoded = btoa(unescape(encodeURIComponent(`${user}:${password}`)));
+    try {
+      await load(createApi(encoded, () => undefined));
+      sessionStorage.setItem(SESSION_KEY, encoded);
+      setCredential(encoded);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function navigate(view: string, ticker?: string) {
+    window.location.hash = `/${view}${ticker ? '/' + encodeURIComponent(ticker) : ''}`;
+    setError('');
+    setNotice('');
+    window.scrollTo({top: 0});
+  }
+
+  async function refreshQuotes() {
+    if (!api) return;
+    setRefreshing(true);
+    setNotice('');
+    try {
+      const result = await api<{updated: string[]; errors: string[]}>('quotes/refresh', {method: 'POST', body: {}});
+      setNotice(result.updated.length ? `Cotações atualizadas: ${result.updated.join(', ')}.` : 'Nenhuma cotação nova.');
+      await load(api);
+    } catch (e) {
+      setNotice((e as Error).message);
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  if (!ready) return <main className="login"><p role="status">Carregando…</p></main>;
+  if (!api || !portfolio) return <Login onLogin={login} error={error} busy={busy} />;
+
+  const selected = route.ticker ?? portfolio.positions[0]?.ticker ?? '';
+  const title = route.view === 'empresa' ? 'Empresas' : VIEWS.find(v => v.key === route.view)?.label;
+  return (
+    <div className="shell">
+      <aside>
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">◫</span>
+          <span>Carteira <b>BR</b></span>
+        </div>
+        <nav>
+          {VIEWS.map(v => (
+            <button key={v.key} aria-current={route.view === v.key ? 'page' : undefined} className={route.view === v.key ? 'selected' : ''} onClick={() => navigate(v.key, v.key === 'empresa' ? selected : undefined)}>
+              {v.label}
+              {v.key === 'admin' && status?.problems ? <span className="nav-badge" title="Etapas com avisos">{status.problems}</span> : null}
+            </button>
+          ))}
+        </nav>
+        <button className="logout" onClick={logout}>Sair</button>
+        <small>Carteira privada<br />Ações brasileiras</small>
+      </aside>
+      <main>
+        <header>
+          <h1>{title}</h1>
+          <span className="header-status">
+            <i className={status?.market_open ? 'open' : ''} />
+            {status?.market_open ? 'Pregão aberto' : 'Pregão fechado'}
+            {status?.brapi.token_configured ? ` · cotações brapi (${status.brapi.plan_label})` : ' · fechamento B3'}
+          </span>
+        </header>
+        {status?.initial_sync_pending ? (
+          <p className="sync-banner" role="status">
+            <span className="spinner" aria-hidden="true" /> Coletando dados dos ativos recém-cadastrados (cotações, balanços CVM e notas). A página se atualiza sozinha.
+          </p>
+        ) : null}
+        {error ? <p className="error" role="alert">{error}</p> : null}
+        {notice ? <p className="notice" role="status">{notice}</p> : null}
+        {route.view === 'visao-geral' ? <Dashboard api={api} portfolio={portfolio} health={health} status={status} onOpen={t => navigate('empresa', t)} onNavigate={v => navigate(v)} refreshing={refreshing} onRefreshQuotes={refreshQuotes} /> : null}
+        {route.view === 'carteira' ? <PositionsManager api={api} portfolio={portfolio} onChanged={() => load(api)} onOpen={t => navigate('empresa', t)} /> : null}
+        {route.view === 'empresa' ? <CompanyView key={selected} api={api} positions={portfolio.positions} ticker={selected} onSelect={t => navigate('empresa', t)} /> : null}
+        {route.view === 'admin' ? <Admin api={api} status={status} onReloadStatus={() => load(api).catch(e => setError((e as Error).message))} /> : null}
+      </main>
+    </div>
+  );
 }

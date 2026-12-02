@@ -1,17 +1,111 @@
 'use client';
-import {useEffect,useState,useRef} from 'react';
-type Peer={cvm_code:string;name:string;value:string};
-type Metric={metric_code:string;company_value:string|null;median:string|null;minimum:string|null;maximum:string|null;sample_count:number;eligible_peers:number;excluded_count:number;excluded_cvm_codes:string[];peers:Peer[];note:string};
-type Benchmark={available:boolean;id?:number;sector?:string;reference_date?:string;cohort_asof?:string;calculated_at?:string;stale?:boolean;scope:string;metrics:Metric[];note?:string};
-const labels:Record<string,string>={roe:'ROE',roic:'ROIC financeiro',net_margin:'Margem líquida',net_debt_ebitda:'Dívida financeira líquida / EBITDA',fcf_margin:'Margem de caixa livre',revenue_growth:'Crescimento de receita TTM',income_growth:'Crescimento do lucro TTM',equity_ratio:'Patrimônio / ativo'};
-const format=(value:string|null,code:string)=>value===null?'Não disponível':(Number(value)*(code==='net_debt_ebitda'?1:100)).toLocaleString('pt-BR',{maximumFractionDigits:2})+(code==='net_debt_ebitda'?'×':'%');
-export default function SectorComparison({companyId,auth}:{companyId:number|undefined;auth:string}){
- const auditController=useRef<AbortController|null>(null);
- const [data,setData]=useState<Benchmark|null>(null);const [error,setError]=useState('');const [selected,setSelected]=useState<string|null>(null);
- const [audit,setAudit]=useState<{name:string;facts:{source_url:string;version:number;reference_date:string;fact:{statement:string;account_code:string;description:string;amount:string;period_start:string;period_end:string}}[]}|null>(null);
- useEffect(()=>{if(!companyId)return;const controller=new AbortController();auditController.current?.abort();setData(null);setAudit(null);setSelected(null);setError('');fetch(`/api/v1/companies/${companyId}/benchmark`,{headers:{Authorization:`Basic ${auth}`},signal:controller.signal}).then(async r=>{if(!r.ok)throw new Error('Não foi possível consultar a comparação setorial.');return r.json();}).then(rows=>{if(!controller.signal.aborted)setData(rows);}).catch(e=>{if(!controller.signal.aborted)setError(e.message);});return()=>{controller.abort();auditController.current?.abort();};},[companyId,auth]);
- async function inspect(peer:Peer){if(!data?.id)return;auditController.current?.abort();const controller=new AbortController();auditController.current=controller;setError('');try{const response=await fetch(`/api/v1/benchmarks/${data.id}/provenance?cvm_code=${encodeURIComponent(peer.cvm_code)}`,{headers:{Authorization:`Basic ${auth}`},signal:controller.signal});if(!response.ok)throw new Error('Não foi possível abrir a memória de cálculo do par.');const payload=await response.json();if(!controller.signal.aborted)setAudit({name:peer.name,facts:Object.values(payload.member.facts)});}catch(e){if(!controller.signal.aborted)setError((e as Error).message);}}
- if(!companyId)return null;
- const metric=data?.metrics.find(m=>m.metric_code===selected);
- return <section className="table"><h2>Comparação setorial CVM</h2>{error?<p className="error" role="alert">{error}</p>:null}{!data&&!error?<p>Consultando a coorte setorial…</p>:null}{data?<><p className="muted">{data.scope}</p>{data.available?<><p>Setor: <strong>{data.sector}</strong> · Data-base: {data.reference_date} · Cadastro da coorte: {data.cohort_asof}</p>{data.stale?<p className="data-warning">Comparação com dados antigos. Confira a data-base e a última atualização.</p>:null}<p className="muted">A empresa selecionada fica fora da mediana. O setor cadastral é amplo e pode reunir perfis operacionais diferentes. Valuation dos pares não é coletado.</p><table><thead><tr><th>Indicador</th><th>Empresa</th><th>Mediana dos pares</th><th>Pares válidos / elegíveis</th><th>Excluídos</th><th></th></tr></thead><tbody>{data.metrics.map(row=><tr key={row.metric_code}><td>{labels[row.metric_code]??row.metric_code}</td><td>{format(row.company_value,row.metric_code)}</td><td>{row.sample_count<3?'Amostra insuficiente':format(row.median,row.metric_code)}</td><td>{row.sample_count} / {row.eligible_peers}</td><td>{row.excluded_count}</td><td><button onClick={()=>{auditController.current?.abort();setSelected(row.metric_code);setAudit(null);}}>Ver amostra</button></td></tr>)}</tbody></table>{metric?<><h3>{labels[metric.metric_code]}: composição da amostra</h3><p className="muted">{metric.note}</p><p>Faixa observada: {format(metric.minimum,metric.metric_code)} a {format(metric.maximum,metric.metric_code)}.</p><table><thead><tr><th>Companhia CVM</th><th>Valor</th><th>Origem</th></tr></thead><tbody>{metric.peers.map(peer=><tr key={peer.cvm_code}><td>{peer.name}<small>CVM {peer.cvm_code}</small></td><td>{format(peer.value,metric.metric_code)}</td><td><button onClick={()=>inspect(peer)}>Ver contas utilizadas</button></td></tr>)}</tbody></table>{metric.excluded_count?<details><summary>Companhias sem valor comparável neste indicador</summary><p className="muted">Contas ausentes/não identificadas, demonstração não consolidada, calendário incompatível ou denominador não aplicável. Códigos CVM: {metric.excluded_cvm_codes.join(', ')}.</p></details>:null}</>:null}{audit?<><h3>Memória de cálculo: {audit.name}</h3><table><thead><tr><th>Demonstração</th><th>Conta</th><th>Descrição</th><th>Período</th><th>Valor em R$</th><th>Fonte</th></tr></thead><tbody>{audit.facts.map((row,index)=><tr key={index}><td>{row.fact.statement}</td><td>{row.fact.account_code}</td><td>{row.fact.description}</td><td>{row.fact.period_start} a {row.fact.period_end}</td><td>{Number(row.fact.amount).toLocaleString('pt-BR',{maximumFractionDigits:2})}</td><td><a href={row.source_url} target="_blank" rel="noreferrer">CVM, versão {row.version}</a></td></tr>)}</tbody></table></>:null}</>:<p>{data.note}</p>}</>:null}</section>;
+import {useRef, useState} from 'react';
+import type {Api} from '../lib/api';
+import {useResource} from '../lib/api';
+import {dateBR, decimal, ratioPercent} from '../lib/format';
+
+type Peer = {cvm_code: string; name: string; value: string};
+type Metric = {metric_code: string; company_value: string | null; median: string | null; minimum: string | null; maximum: string | null; sample_count: number; eligible_peers: number; excluded_count: number; excluded_cvm_codes: string[]; peers: Peer[]; note: string};
+type Benchmark = {available: boolean; id?: number; sector?: string; reference_date?: string; stale?: boolean; scope: string; metrics: Metric[]; note?: string};
+type AuditFact = {source_url: string; version: number; fact: {statement: string; account_code: string; description: string; amount: string; period_start: string; period_end: string}};
+
+const LABELS: Record<string, string> = {roe: 'ROE', roic: 'ROIC', net_margin: 'Margem líquida', net_debt_ebitda: 'Dívida líquida / EBITDA', fcf_margin: 'Margem de caixa livre', revenue_growth: 'Crescimento da receita', income_growth: 'Crescimento do lucro', equity_ratio: 'Patrimônio / ativo'};
+// For debt, lower is better; for everything else, higher is better.
+const LOWER_IS_BETTER = new Set(['net_debt_ebitda']);
+const format = (value: string | null, code: string) => (value === null ? '—' : code === 'net_debt_ebitda' ? decimal(value) + '×' : ratioPercent(value));
+
+function verdict(row: Metric) {
+  if (row.company_value === null || row.median === null || row.sample_count < 3) return null;
+  const better = LOWER_IS_BETTER.has(row.metric_code) ? Number(row.company_value) < Number(row.median) : Number(row.company_value) > Number(row.median);
+  return better ? <span className="up">Melhor que a mediana</span> : <span className="down">Pior que a mediana</span>;
+}
+
+export default function SectorComparison({api, companyId}: {api: Api; companyId: number}) {
+  const {data, error} = useResource<Benchmark>(api, `companies/${companyId}/benchmark`);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [audit, setAudit] = useState<{name: string; facts: AuditFact[]} | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  async function inspect(peer: Peer) {
+    if (!data?.id) return;
+    controller.current?.abort();
+    controller.current = new AbortController();
+    try {
+      const payload = await api<{member: {facts: Record<string, AuditFact>}}>(`benchmarks/${data.id}/provenance?cvm_code=${encodeURIComponent(peer.cvm_code)}`, {signal: controller.current.signal});
+      setAudit({name: peer.name, facts: Object.values(payload.member.facts)});
+    } catch {
+      /* aborted or unavailable */
+    }
+  }
+  if (error) return <section><h2>Comparação com o setor</h2><p className="error">{error}</p></section>;
+  if (!data) return null;
+  const metric = data.metrics.find(m => m.metric_code === selected);
+  return (
+    <section className="table">
+      <h2>Comparação com o setor</h2>
+      {!data.available ? (
+        <p className="muted">{data.note}</p>
+      ) : (
+        <>
+          <p className="muted">
+            Comparação com as demais companhias abertas do setor <b>{data.sector}</b> na CVM, no balanço de {dateBR(data.reference_date)}. A mediana exige pelo menos três empresas com dados.
+          </p>
+          {data.stale ? <p className="data-warning">Comparação com dados antigos.</p> : null}
+          <table>
+            <thead>
+              <tr><th>Indicador</th><th className="num">Empresa</th><th className="num">Mediana do setor</th><th>Posição</th><th className="num">Empresas</th><th /></tr>
+            </thead>
+            <tbody>
+              {data.metrics.map(row => (
+                <tr key={row.metric_code}>
+                  <td>{LABELS[row.metric_code] ?? row.metric_code}</td>
+                  <td className="num">{format(row.company_value, row.metric_code)}</td>
+                  <td className="num">{row.sample_count < 3 ? 'Amostra pequena' : format(row.median, row.metric_code)}</td>
+                  <td>{verdict(row)}</td>
+                  <td className="num">{row.sample_count}</td>
+                  <td><button type="button" onClick={() => { setSelected(row.metric_code); setAudit(null); }}>Ver empresas</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {metric ? (
+            <>
+              <h3>{LABELS[metric.metric_code]}: empresas comparadas</h3>
+              <p className="muted">Faixa: {format(metric.minimum, metric.metric_code)} a {format(metric.maximum, metric.metric_code)}. {metric.excluded_count ? `${metric.excluded_count} empresas sem dado comparável ficaram de fora.` : ''}</p>
+              <table>
+                <thead><tr><th>Companhia</th><th className="num">Valor</th><th /></tr></thead>
+                <tbody>
+                  {[...metric.peers].sort((a, b) => Number(b.value) - Number(a.value)).map(peer => (
+                    <tr key={peer.cvm_code}><td>{peer.name}</td><td className="num">{format(peer.value, metric.metric_code)}</td><td><button type="button" onClick={() => inspect(peer)}>Ver contas</button></td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          ) : null}
+          {audit ? (
+            <>
+              <h3>Memória de cálculo: {audit.name}</h3>
+              <table>
+                <thead><tr><th>Conta</th><th>Descrição</th><th>Período</th><th className="num">Valor (R$)</th><th>Fonte</th></tr></thead>
+                <tbody>
+                  {audit.facts.map((row, index) => (
+                    <tr key={index}>
+                      <td>{row.fact.statement} {row.fact.account_code}</td>
+                      <td>{row.fact.description}</td>
+                      <td>{dateBR(row.fact.period_start)} a {dateBR(row.fact.period_end)}</td>
+                      <td className="num">{decimal(row.fact.amount, 0)}</td>
+                      <td><a href={row.source_url} target="_blank" rel="noreferrer">CVM v{row.version}</a></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          ) : null}
+          <details>
+            <summary>Metodologia</summary>
+            <p className="muted">{data.scope}</p>
+          </details>
+        </>
+      )}
+    </section>
+  );
 }
