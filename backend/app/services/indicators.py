@@ -8,7 +8,9 @@ from sqlalchemy import select
 from app.models import Company, FinancialReport, FinancialFact, FinancialMetric
 from app.providers.cvm import canonical
 
-VERSION = 'cvm-calendar-v3'
+VERSION = 'cvm-calendar-v4'
+# Used for NOPAT when the effective rate is distorted (tax credits, losses): IRPJ 25% + CSLL 9%.
+STATUTORY_TAX = Decimal('0.34')
 CODES = {
  'depreciation':('DVA','7.04.01'), 'interest':('DVA','7.08.03.01'),
  'pretax_profit':('DRE','3.07'), 'income_tax':('DRE','3.08'),
@@ -41,7 +43,7 @@ class Inputs:
         self.bank_candidates={}
         if company and 'bancos' in normalized((company.sector or '')+' '+(company.industry or '')):
             # Bank statements have a different fixed CVM hierarchy.
-            self.bank_candidates={'equity':[('BPP','2.08'),('BPP','2.03')],'net_income':[('DRE','3.09'),('DRE','3.11')],'parent_income':[('DRE','3.09.01'),('DRE','3.11.01')],'pretax_profit':[('DRE','3.05'),('DRE','3.07')],'income_tax':[('DRE','3.06'),('DRE','3.08')]}
+            self.bank_candidates={'equity':[('BPP','2.07'),('BPP','2.08'),('BPP','2.03')],'net_income':[('DRE','3.09'),('DRE','3.11')],'parent_income':[('DRE','3.09.01'),('DRE','3.11.01')],'pretax_profit':[('DRE','3.05'),('DRE','3.07')],'income_tax':[('DRE','3.06'),('DRE','3.08')]}
             self.codes.update({'equity':('BPP','2.08'),'net_income':('DRE','3.09'),'parent_income':('DRE','3.09.01'),'pretax_profit':('DRE','3.05'),'income_tax':('DRE','3.06')})
 
     @classmethod
@@ -73,13 +75,22 @@ class Inputs:
             return self.capex(end,start)
         statement, account = self.codes[code]
         if code in self.bank_candidates:
-            accepted={'equity':['patrimonio liquido'],'net_income':['lucro/prejuizo','lucro liquido'],'parent_income':['controladora'],'pretax_profit':['antes dos tributos'],'income_tax':['imposto de renda']}
+            accepted={'equity':['patrimonio liquido'],'net_income':['lucro/prejuizo','lucro liquido','lucro ou prejuizo liquido','consolidado do periodo'],'parent_income':['controladora'],'pretax_profit':['antes dos tributos'],'income_tax':['imposto de renda']}
+            # "Lucro ... antes das participações" and "operações continuadas" are subtotals, not the net result.
+            rejected={'net_income':['antes','operacoes']}.get(code,[])
+            candidates=self.bank_candidates[code]
+            if code=='parent_income':
+                # The parent's share is the child of whichever line is the net result (3.09 or 3.11).
+                parent=self.bank_net_income_account(report,end,start)
+                candidates=[('DRE',parent+'.01')] if parent else []
             matches=[]
-            for candidate_statement,candidate_account in self.bank_candidates[code]:
-                matches.extend(f for f in self.facts[report.id] if f.statement==candidate_statement and f.account_code==candidate_account and f.period_end==end and (start is None or f.period_start==start) and normalized(f.fiscal_order)=='ultimo' and any(term in normalized(f.description) for term in accepted[code]))
+            for candidate_statement,candidate_account in candidates:
+                matches.extend(f for f in self.facts[report.id] if f.statement==candidate_statement and f.account_code==candidate_account and f.period_end==end and (start is None or f.period_start==start) and normalized(f.fiscal_order)=='ultimo' and any(term in normalized(f.description) for term in accepted[code]) and not any(term in normalized(f.description) for term in rejected))
             if len(matches)!=1:return None
             self.used.add(matches[0].id)
             return matches[0].amount
+        if code=='interest':
+            return self.interest(end,start)
         facts = [f for f in self.facts[report.id] if f.statement==statement and f.account_code==account and f.period_end==end and (start is None or f.period_start==start) and normalized(f.fiscal_order)=='ultimo']
         if not facts and statement=='DFC_MI':
             facts = [f for f in self.facts[report.id] if f.statement=='DFC_MD' and f.account_code==account and f.period_end==end and f.period_start==start and normalized(f.fiscal_order)=='ultimo']
@@ -103,13 +114,35 @@ class Inputs:
         self.used.add(fact.id)
         return fact.amount
 
+    def bank_net_income_account(self,report,end,start):
+        accepted=['lucro/prejuizo','lucro liquido','lucro ou prejuizo liquido','consolidado do periodo']
+        found={f.account_code for f in self.facts[report.id] if f.statement=='DRE' and f.account_code in ('3.09','3.11') and f.period_end==end and (start is None or f.period_start==start) and normalized(f.fiscal_order)=='ultimo' and any(t in normalized(f.description) for t in accepted) and not any(t in normalized(f.description) for t in ['antes','operacoes'])}
+        return found.pop() if len(found)==1 else None
+
+    def interest(self,end,start):
+        """Interest from the DVA; when the company books it all under "other" (zero), DRE financial expenses."""
+        report=self.reports[end]
+        def single(statement,account,terms):
+            facts=[f for f in self.facts[report.id] if f.statement==statement and f.account_code==account and f.period_end==end and (start is None or f.period_start==start) and normalized(f.fiscal_order)=='ultimo' and any(t in normalized(f.description) for t in terms)]
+            return facts[0] if len(facts)==1 else None
+        fact=single('DVA','7.08.03.01',['juros'])
+        if fact is None or fact.amount<=0:
+            expense=single('DRE','3.06.02',['despesas financeiras'])
+            if expense is not None and expense.amount<0:
+                self.used.add(expense.id)
+                return -expense.amount
+        if fact is None:
+            return None
+        self.used.add(fact.id)
+        return fact.amount
+
     def capex(self,end,start):
         report=self.reports.get(end)
         if not report:
             return None
         candidates=[]
         for statement in ['DFC_MI','DFC_MD']:
-            candidates=[f for f in self.facts[report.id] if f.statement==statement and f.account_code.startswith('6.02.') and f.period_start==start and f.period_end==end and normalized(f.fiscal_order)=='ultimo' and any(x in normalized(f.description) for x in ['aquisic','adico','compras','aplicacao no','aplicacoes no']) and any(x in normalized(f.description) for x in ['imobiliz','intangiv']) and not any(x in normalized(f.description) for x in ['alienac','venda','empresas','controlad'])]
+            candidates=[f for f in self.facts[report.id] if f.statement==statement and f.account_code.startswith('6.02.') and f.period_start==start and f.period_end==end and normalized(f.fiscal_order)=='ultimo' and (any(x in normalized(f.description) for x in ['aquisic','adico','compras','aplicacao no','aplicacoes no']) or normalized(f.description).strip(' .') in {'imobilizado','intangivel','ativo imobilizado','ativo intangivel','imobilizado e intangivel','investimentos em imobilizado','investimentos em intangivel'}) and any(x in normalized(f.description) for x in ['imobiliz','intangiv']) and not any(x in normalized(f.description) for x in ['alienac','venda','empresas','controlad'])]
             if candidates:
                 break
         # Prefer a matching parent to its matching children, never sum both.
@@ -164,7 +197,10 @@ class Inputs:
                 pretax=self.ttm('pretax_profit',end)
                 tax=self.ttm('income_tax',end)
                 rate=-tax/pretax if tax is not None and pretax is not None and pretax>0 else None
-                numerator=ebit*(1-rate) if ebit is not None and rate is not None and 0<=rate<=1 else None
+                if rate is None or not 0<=rate<=1:
+                    # Deferred-tax credits or losses distort the effective rate; use the statutory one.
+                    rate=STATUTORY_TAX
+                numerator=ebit*(1-rate) if ebit is not None else None
                 def capital(period):
                     parts=[self.value(k,period) for k in ['equity','debt_short','debt_long','cash']]
                     return parts[0]+parts[1]+parts[2]-parts[3] if all(p is not None for p in parts) else None
@@ -201,12 +237,12 @@ FORMULAS = {
  'fcf_ttm':'Caixa operacional TTM menos aquisições de imobilizado/intangível identificadas na DFC. Não inclui aquisições de empresas.',
  'fcf_margin':'Fluxo de caixa livre calculado TTM / receita TTM positiva',
  'net_debt_ebitda':'Dívida financeira líquida / EBITDA calculado TTM positivo; arrendamentos não incluídos automaticamente',
- 'interest_coverage':'Resultado operacional TTM / juros positivos de remuneração de capitais de terceiros na DVA TTM',
- 'roic':'NOPAT (EBIT TTM após taxa efetiva de tributos de 0 a 100%) / capital financeiro médio (PL + empréstimos/financiamentos - caixa), atual e 12 meses antes, positivo. Não inclui automaticamente arrendamentos.',
+ 'interest_coverage':'Resultado operacional TTM / juros positivos de remuneração de capitais de terceiros na DVA TTM (ou despesas financeiras da DRE quando a DVA não separa juros)',
+ 'roic':'NOPAT (EBIT TTM após taxa efetiva de tributos, ou 34% quando a efetiva fica fora de 0 a 100%) / capital financeiro médio (PL + empréstimos/financiamentos - caixa), atual e 12 meses antes, positivo. Não inclui automaticamente arrendamentos.',
  'parent_income_ttm':'Lucro TTM atribuído aos sócios da controladora',
  'capex_ttm':'Saídas de caixa de aquisições/adições ao imobilizado e intangível identificadas na DFC, normalizadas como positivas, sem somar conta pai com filha',
  'depreciation_ttm':'Depreciação, amortização e exaustão TTM da DVA, preservando sinal original',
- 'interest_ttm':'Juros de remuneração dos capitais de terceiros TTM na DVA',
+ 'interest_ttm':'Juros de remuneração dos capitais de terceiros TTM na DVA; despesas financeiras da DRE quando a DVA registra juros zerados',
  'roe':'Lucro líquido TTM / média do patrimônio líquido atual e de 12 meses antes; ambos positivos',
  'net_margin':'Lucro líquido TTM / receita TTM positiva',
  'cash_conversion':'Fluxo de caixa operacional TTM / lucro líquido TTM positivo',
