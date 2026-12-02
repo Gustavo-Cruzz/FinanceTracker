@@ -432,3 +432,40 @@ def system_status(db: DB):
     return exact_json({'now':current,'next_daily_sync':next_run,'initial_sync_pending':pending,'market_open':market_open(current),
         'brapi':{'token_configured':token,'plan':brapi.plan_name(),'plan_label':plan['label'],'refresh_minutes':plan['refresh_minutes'],'history_range':plan['history_range'],'dividends':plan['dividends'] and not (record and 'dividends' in json.loads(record.blocked_features_json or '[]')),'budget':info,'last_error':record.last_error if record else None,'auto_refresh_minutes':interval,'last_quote_at':fetched},
         'stages':stages,'problems':sum(1 for s in stages if s['status'] in ('error','partial'))})
+
+COMPARE_HISTORY=['revenue_ttm','net_income_ttm','roe','roic','net_margin','net_debt_ebitda','fcf_margin','revenue_growth','income_growth']
+
+@app.get('/api/v1/compare', dependencies=private)
+def compare(db: DB, tickers: str):
+    """Side-by-side data for 2-4 held assets, in one request."""
+    from .services.portfolio import summary
+    from .services.fundamental_view import fundamental_view
+    from .services.scoring.engine import latest_metrics
+    from .models import AssetQuote
+    requested=[t.strip().upper() for t in tickers.split(',') if t.strip()]
+    requested=list(dict.fromkeys(requested))
+    if not 2<=len(requested)<=4:raise HTTPException(422,'Escolha de 2 a 4 ativos para comparar')
+    rows={row['ticker']:row for row in summary(db)['positions']}
+    items=[]
+    for ticker in requested:
+        asset=db.scalar(select(Asset).where(Asset.ticker==ticker))
+        if asset is None or ticker not in rows:raise HTTPException(404,f'{ticker} não está na carteira')
+        company=db.get(Company,asset.company_id)
+        view=fundamental_view(db,ticker)
+        response=company_health(company.id,db)
+        health=json.loads(response.body) if isinstance(response,JSONResponse) else response
+        closes={}
+        for price in db.scalars(select(Price).where(Price.asset_id==asset.id,Price.price_date>=date.today().replace(year=date.today().year-1)).order_by(Price.price_date)):
+            if price.price_date not in closes or price.source=='b3-cotahist':closes[price.price_date]=price.close
+        metrics=latest_metrics(db,company.id)
+        history={code:[] for code in COMPARE_HISTORY}
+        for (period,code),metric in sorted(metrics.items()):
+            if code in history and metric.quality=='valid' and metric.value is not None:history[code].append({'date':period,'value':metric.value})
+        quote=db.get(AssetQuote,asset.id)
+        items.append({'ticker':ticker,'company':company.name,'sector':company.sector,'logo_url':quote.logo_url if quote else None,
+            'position':rows[ticker],'indicators':view['items'],'reference_date':view['reference_date'],
+            'fair_price':{'graham':(view['graham'] or {}).get('graham') or ((view['external'] or {}).get('values') or {}).get('graham'),
+                          'bazin':(view['manual_bazin'] or {}).get('value') or (view['dividends'] or {}).get('bazin') or ((view['external'] or {}).get('values') or {}).get('bazin')},
+            'health':{'score':health.get('score'),'classification':health.get('classification'),'partial':health.get('partial',False)},
+            'prices':[{'date':d,'close':c} for d,c in sorted(closes.items())],'history':history})
+    return exact_json({'items':items})

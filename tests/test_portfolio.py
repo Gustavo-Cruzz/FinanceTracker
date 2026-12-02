@@ -162,3 +162,18 @@ def test_manual_bazin_roundtrip_and_validation(client):
     assert Decimal(client.get('/api/v1/assets/PETR4/fundamental-view').json()['manual_bazin']['value'])==Decimal('18.5')
     assert client.delete(path).status_code==204
     assert client.get('/api/v1/assets/PETR4/fundamental-view').json()['manual_bazin'] is None
+
+def test_compare_side_by_side(client):
+    from app.models import Price,FinancialMetric
+    assert client.post('/api/v1/positions',json={'ticker':'PETR3','quantity':'10','average_price':'10'}).status_code==201
+    assert client.post('/api/v1/positions',json={'ticker':'PETR4','quantity':'20','average_price':'20'}).status_code==201
+    with client.factory() as db:
+        db.add_all([Price(asset_id=1,price_date=date.today(),close=Decimal('12'),source='fixture'),Price(asset_id=2,price_date=date.today(),close=Decimal('18'),source='fixture')])
+        db.add(FinancialMetric(company_id=1,period_end=date(2026,9,30),metric_code='roe',value=Decimal('0.2'),calculation_version='t',input_hash='x',inputs_json='{}',quality='valid',explanation='t'))
+        db.commit()
+    data=client.get('/api/v1/compare?tickers=PETR3,petr4').json()['items']
+    assert [i['ticker'] for i in data]==['PETR3','PETR4']
+    assert Decimal(data[0]['position']['gain_percent'])==Decimal('20') and Decimal(data[1]['position']['gain_percent'])==Decimal('-10')
+    assert data[0]['history']['roe'][0]['value']=='0.20000000' and len(data[0]['prices'])==1
+    assert client.get('/api/v1/compare?tickers=PETR3').status_code==422
+    assert client.get('/api/v1/compare?tickers=PETR3,VALE3').status_code==404
