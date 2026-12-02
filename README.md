@@ -33,7 +33,8 @@ No Windows, use `py scripts/setup_env.py`. O comando cria `.env` a partir do exe
 
 - `APP_USER`: nome de usuário para entrar na aplicação; o padrão é `admin`.
 - `APP_PASSWORD`: senha do login, gerada pelo script. Você pode alterá-la por uma senha pessoal forte.
-- `BRAPI_TOKEN`: token pessoal opcional da brapi. B3, CVM e BCB funcionam sem ele; alguns dados de valuation dependem da brapi e da cobertura do plano.
+- `BRAPI_TOKEN`: token pessoal da brapi (o plano gratuito basta). B3, CVM e BCB funcionam sem ele, mas com o token a carteira ganha cotação durante o pregão, variação do dia, 3 meses de histórico desde o cadastro e valor de mercado (P/L, P/VP, EV/EBITDA).
+- `BRAPI_PLAN`: `free` (padrão), `startup`, `pro` ou `business`. Ao trocar de plano, só altere este valor: tickers por requisição, histórico (3 meses, 1 ano, 10 anos), proventos e intervalo mínimo de atualização se ajustam sozinhos.
 
 `DB_PASSWORD` e `PROXY_SHARED_SECRET` também são gerados automaticamente e devem continuar preenchidos. Use valores diferentes para cada pessoa. O `.env` é privado e não deve ser compartilhado ou enviado ao Git. Para editar os valores, prefira letras, números, `-` e `_`, evitando problemas de interpretação pelo Compose.
 
@@ -64,7 +65,7 @@ docker compose up -d --build  # aplicar atualizações do código
 
 Após alterar `APP_USER`, `APP_PASSWORD` ou `BRAPI_TOKEN` no `.env`, execute `docker compose up -d` para recriar os serviços com a nova configuração. `DB_PASSWORD` inicializa o banco apenas na primeira criação do volume: alterá-la depois no `.env` não muda a senha já gravada no PostgreSQL.
 
-Os fechamentos vêm do arquivo público COTAHIST da B3; CVM e BCB também são gratuitos. A brapi v2 é opcional e depende da cobertura do plano. A consulta ao VerificaAções pode retornar HTTP 403, reportado em Administração; o preço teto também pode ser informado manualmente.
+Os fechamentos vêm do arquivo público COTAHIST da B3; CVM e BCB também são gratuitos. A brapi v2 complementa com cotação atrasada, histórico, busca de tickers e, a partir do plano Startup, proventos (dividend yield, renda estimada e preço teto de Bazin calculado). O consumo é contado por mês: no plano gratuito (1.000 requisições/mês) o intervalo de atualização automática é recalculado para a cota durar até o fim do mês, e 10% ficam reservados para ações manuais. Uso e plano aparecem em Administração. A consulta ao VerificaAções pode retornar HTTP 403, reportado em Administração; o preço teto também pode ser informado manualmente.
 
 ## Antes de publicar o repositório
 
@@ -75,7 +76,8 @@ Antes do primeiro push, revise `git status --short` e `git diff --cached --name-
 ## O que está implementado
 
 - FastAPI, SQLAlchemy, migração Alembic e PostgreSQL no Compose.
-- Interface Next.js em português com login, dashboard e CRUD de posições.
+- Interface Next.js em português com login, visão geral (patrimônio, resultado, variação do dia, proventos, evolução por período, composição por ativo e setor), carteira com busca de tickers e página por empresa (cotação, indicadores, preço justo, saúde e balanços).
+- Ações (ON/PN) e units (ticker terminado em 11, ISIN tipo CD) da B3.
 - Valores monetários NUMERIC e serialização decimal exata na API.
 - Capital investido, valorização não realizada e alocação; patrimônio incompleto fica explicitamente indisponível.
 - API autenticada e proxy no servidor Next.js, sem credenciais do backend no bundle.
@@ -89,7 +91,7 @@ Antes do primeiro push, revise `git status --short` e `git diff --cached --name-
 
 - Fechamentos oficiais COTAHIST B3 sem token, com ISIN/moeda/fator e datas de pregão conferidos; brapi opcional.
 - Capitalização de mercado fornecida pela brapi; a estimativa por composição CVM está suspensa até a escala de ações do documento ser verificável.
-- Três modelos setoriais, pesos/curvas versionados, justificativas, alertas independentes e histórico de avaliações.
+- Três modelos setoriais, pesos/curvas versionados, justificativas, alertas independentes e histórico de avaliações. A nota é exibida com pelo menos 70% dos pesos cobertos (marcada como parcial); critérios ausentes ficam fora e nunca valem zero. Bancos exigem capital e crédito do BCB.
 - Tela Saúde funcional, pesos editáveis na Administração e alocação/alertas no dashboard.
 - Snapshots diários, retomada após reinício, integridade lógica e backup cifrado diário.
 - Restauração real verificada em banco temporário, com contagens e versão de migração comparadas.
@@ -101,7 +103,7 @@ A tela Saúde compara indicadores com pares do mesmo setor cadastral CVM, data-b
 
 A verificação inclui 60 testes Python, Compose/PostgreSQL, fontes reais de três setores, restauração de backup e testes de navegador desktop/celular. Evidências e limites: [docs/requirements-checklist.md](docs/requirements-checklist.md) e [docs/qa/REPORT.md](docs/qa/REPORT.md).
 
-Não exponha a instalação diretamente na internet: a autenticação Basic da API exige HTTPS quando utilizada remotamente. As credenciais de login ficam somente na memória da aba e saem de uso ao sair ou recarregar. Não há apuração tributária, operações individuais, proventos atribuídos ou rentabilidade histórica.
+Não exponha a instalação diretamente na internet: a autenticação Basic da API exige HTTPS quando utilizada remotamente. As credenciais de login ficam no `sessionStorage` da aba: sobrevivem a um recarregamento, mas são apagadas ao sair ou fechar a aba. Não há apuração tributária, operações individuais, proventos atribuídos ou rentabilidade histórica.
 
 ## Desenvolvimento e testes
 
