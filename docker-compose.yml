@@ -27,6 +27,7 @@ services:
       APP_USER: ${APP_USER:-admin}
       APP_PASSWORD: ${APP_PASSWORD:?Defina APP_PASSWORD}
       BRAPI_TOKEN: ${BRAPI_TOKEN:-}
+      BRAPI_PLAN: ${BRAPI_PLAN:-free}
       CVM_CACHE_DIR: /app/data/cvm
       APP_TIMEZONE: ${APP_TIMEZONE:-America/Sao_Paulo}
       APP_SYNC_HOUR: ${APP_SYNC_HOUR:-23}

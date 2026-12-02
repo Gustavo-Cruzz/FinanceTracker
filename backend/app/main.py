@@ -33,7 +33,7 @@ DB = Annotated[Session, Depends(session)]
 private = [Depends(authenticated)]
 
 class PositionInput(BaseModel):
-    ticker: str = Field(pattern=r'^[A-Z][A-Z0-9]{3}[3-8]$')
+    ticker: str = Field(pattern=r'^[A-Z][A-Z0-9]{3}([3-8]|11)$')
     quantity: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
     average_price: Decimal = Field(ge=0, max_digits=20, decimal_places=8)
 
@@ -70,7 +70,15 @@ def create_position(data: PositionInput, db: DB):
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, 'Ativo já cadastrado. Edite a posição existente.')
-    return exact_json({'id': position.id, **data.model_dump()}, 201)
+    # Price and chart right away when brapi is configured; balance sheets follow in the worker.
+    from .services.market_data import on_new_position
+    try:
+        with httpx.Client(timeout=20, follow_redirects=True) as client:
+            warnings = on_new_position(db, client, asset)
+    except Exception:
+        db.rollback()
+        warnings = ['Cotação imediata indisponível; o worker tentará novamente.']
+    return exact_json({'id': position.id, **data.model_dump(), 'warnings': warnings}, 201)
 
 @app.patch('/api/v1/positions/{position_id}', dependencies=private)
 def edit_position(position_id: int, data: PositionEdit, db: DB):
@@ -181,8 +189,8 @@ def data_sources():
             'sources':[{'name':'B3 COTAHIST','purpose':'Fechamento oficial diário sem token; preços não ajustados por proventos. Arquivo público por pregão.','url':'https://www.b3.com.br/pt_br/market-data-e-indices/servicos-de-dados/market-data/historico/mercado-a-vista/cotacoes-historicas/'},{'name':'B3','purpose':'Identidade da ação, ISIN, CNPJ e setor','url':'https://www.b3.com.br/pt_br/produtos-e-servicos/negociacao/renda-variavel/empresas-listadas.htm'},
                        {'name':'CVM','purpose':'Cadastro e balanços ITR/DFP; arquivos consultados diariamente, publicação da base semanal','url':'https://dados.cvm.gov.br/dataset/cia_aberta-doc-itr'},
                        {'name':'BCB IF.data','purpose':'Capital e crédito bancário, com vínculo oficial ao conglomerado prudencial e taxonomia desde 2025','url':'https://www3.bcb.gov.br/ifdata/'},
-                       {'name':'brapi v2','purpose':'Complemento opcional de capitalização, somente ativos da carteira; token habilita consultas dentro de seu plano','url':'https://brapi.dev/docs/acoes/cotacao','token_configured':bool(os.environ.get('BRAPI_TOKEN'))}],
-            'free_plan_note':'Fechamentos B3, dados CVM e BCB não exigem token. Capitalização usa brapi; a composição CVM não informa a escala de ações no CSV e não é usada para estimá-la. A brapi é opcional e seus limites são respeitados; nenhum plano pago é contratado.'}
+                       {'name':'brapi v2','purpose':'Cotação com atraso durante o pregão, capitalização de mercado, histórico diário desde o cadastro, busca de tickers e, em planos pagos, proventos. Consultas limitadas à cota mensal do plano.','url':'https://brapi.dev/docs','token_configured':bool(os.environ.get('BRAPI_TOKEN'))}],
+            'free_plan_note':'Fechamentos B3, dados CVM e BCB não exigem token. Com um token gratuito da brapi a carteira ganha cotação durante o pregão, histórico de 3 meses e múltiplos de valuation; o plano é definido em BRAPI_PLAN e a cota mensal nunca é gasta além de 90% automaticamente.'}
 
 @app.get('/api/v1/score-rules', dependencies=private)
 def score_rules(db: DB):
@@ -236,12 +244,13 @@ def company_health(company_id: int, db: DB):
     inputs=json.loads(record.inputs_json)
     if inputs.get('market_source')=='cvm-capital+b3-close':stale=True
     market_date=inputs.get('market_date')
-    if not market_date or (date.today()-date.fromisoformat(market_date)).days>7:stale=True
+    # Old market data only invalidates a score that actually used valuation criteria.
+    market_used=any((inputs.get('values') or {}).get(code) is not None for code in ('price_earnings','ev_ebitda'))
+    if market_used and (not market_date or (date.today()-date.fromisoformat(market_date)).days>7):stale=True
     latest_metric=db.scalar(select(FinancialMetric).where(FinancialMetric.company_id==company_id).order_by(FinancialMetric.calculated_at.desc(),FinancialMetric.id.desc()).limit(1))
     latest_market=latest_observation(db,company_id,date.today())
     latest_rule=db.scalar(select(ScoreRule).where(ScoreRule.sector_model==model).order_by(ScoreRule.id.desc()).limit(1))
     pending=(latest_metric is not None and latest_metric.calculated_at.replace(tzinfo=None)>record.evaluated_at.replace(tzinfo=None)) or (latest_market is not None and latest_market.id!=inputs.get('market_observation_id')) or (latest_rule is not None and latest_rule.id!=record.rule_id) or model!=record.sector_model
-    stale=stale or pending
     details=[{'criterion_code':d.criterion_code,'metric_code':d.metric_code,'metric_value':d.metric_value,'weight':d.weight,'score':d.score,'explanation':d.explanation} for d in db.scalars(select(ScoreDetail).where(ScoreDetail.score_id==record.id).order_by(ScoreDetail.id))]
     peers=[]
     for peer in db.scalars(select(Company).where(Company.id!=company_id,Company.industry==company.industry)):
@@ -252,9 +261,10 @@ def company_health(company_id: int, db: DB):
     history=[{'id':r.id,'reference_date':r.reference_date,'evaluated_at':r.evaluated_at,'score':None if json.loads(r.inputs_json).get('market_source')=='cvm-capital+b3-close' else r.score,'classification':'Não avaliado' if json.loads(r.inputs_json).get('market_source')=='cvm-capital+b3-close' else r.classification,'model_version':r.model_version,'stale':r.stale or json.loads(r.inputs_json).get('market_source')=='cvm-capital+b3-close'} for r in records]
     rule=db.get(ScoreRule,record.rule_id)
     missing=json.loads(record.missing_json)
-    if pending:missing.append('Novos dados ou nova regra aguardam recálculo')
-    elif stale and 'Dados atuais desatualizados' not in missing:missing.append('Dados atuais desatualizados')
-    return exact_json({'company_id':company_id,'id':record.id,'sector_model':record.sector_model,'score':None if stale else record.score,'classification':'Não avaliado' if stale else record.classification,'recorded_score':record.score,'reference_date':record.reference_date,'evaluated_at':record.evaluated_at,'model_version':record.model_version,'stale':stale,'details':details,'alerts':json.loads(record.alerts_json),'missing':missing,'inputs':inputs,'rules':json.loads(rule.rules_json),'history':history,'peers':peers,'comparison_scope':'Empresas cadastradas da mesma indústria B3, data-base e regra; amostra parcial, não representa o setor inteiro'})
+    if stale and 'Dados atuais desatualizados' not in missing:missing.append('Dados atuais desatualizados')
+    coverage=inputs.get('coverage')
+    partial=record.score is not None and bool(json.loads(record.missing_json))
+    return exact_json({'company_id':company_id,'id':record.id,'sector_model':record.sector_model,'score':None if stale else record.score,'classification':'Não avaliado' if stale else record.classification,'recorded_score':record.score,'pending':pending,'partial':partial,'coverage':coverage,'reference_date':record.reference_date,'evaluated_at':record.evaluated_at,'model_version':record.model_version,'stale':stale,'details':details,'alerts':json.loads(record.alerts_json),'missing':missing,'inputs':inputs,'rules':json.loads(rule.rules_json),'history':history,'peers':peers,'comparison_scope':'Empresas cadastradas da mesma indústria B3, data-base e regra; amostra parcial, não representa o setor inteiro'})
 
 @app.post('/api/v1/analysis/recalculate', dependencies=private)
 def recalculate_analysis(db: DB):
@@ -293,7 +303,7 @@ def portfolio_health(db: DB):
         response=company_health(company.id,db)
         data=json.loads(response.body) if isinstance(response,JSONResponse) else response
         tickers=list(db.scalars(select(Asset.ticker).join(Position,Position.asset_id==Asset.id).where(Asset.company_id==company.id)))
-        result.append({'company_id':company.id,'tickers':tickers,'name':company.name,'score':data['score'],'classification':data['classification'],'reference_date':data['reference_date'],'stale':data['stale'],'alerts':data['alerts'],'missing':data['missing']})
+        result.append({'company_id':company.id,'tickers':tickers,'name':company.name,'score':data['score'],'classification':data['classification'],'reference_date':data['reference_date'],'stale':data['stale'],'pending':data.get('pending',False),'partial':data.get('partial',False),'alerts':data['alerts'],'missing':data['missing']})
     return result
 
 @app.get('/api/v1/portfolio/snapshots', dependencies=private)
@@ -329,3 +339,96 @@ def benchmark_provenance(benchmark_id: int, db: DB, cvm_code: str):
     member=payload['members'].get(cvm_code)
     if member is None:raise HTTPException(404,'Companhia fora da coorte desta comparação')
     return {key:value for key,value in payload.items() if key!='members'}|{'cvm_code':cvm_code,'member':member}
+
+
+@app.get('/api/v1/portfolio/history', dependencies=private)
+def portfolio_history(db: DB, days: int = 90):
+    from .services.portfolio import history
+    if not 7 <= days <= 3660:raise HTTPException(422,'Período inválido')
+    return exact_json(history(db,days))
+
+@app.get('/api/v1/tickers/search', dependencies=private)
+def ticker_search(db: DB, q: str = ''):
+    from sqlalchemy import or_,func as sqlfunc,case
+    from .models import TickerCatalog
+    from .services.market_data import catalog_stale,sync_catalog
+    term=q.strip().upper()[:40]
+    if len(term)<2:return []
+    if catalog_stale(db):
+        try:
+            with httpx.Client(timeout=15,follow_redirects=True) as client:sync_catalog(db,client)
+        except Exception:
+            db.rollback()
+    pattern=f'%{term}%'
+    rows=db.scalars(select(TickerCatalog).where(or_(TickerCatalog.symbol.like(f'{term}%'),sqlfunc.upper(TickerCatalog.name).like(pattern))).order_by(case((TickerCatalog.symbol.like(f'{term}%'),0),else_=1),TickerCatalog.symbol).limit(12))
+    return [{'symbol':r.symbol,'name':r.name,'sub_type':r.sub_type,'sector':r.sector,'logo_url':r.logo_url} for r in rows]
+
+@app.get('/api/v1/assets/{ticker}/quote', dependencies=private)
+def asset_quote(ticker: str, db: DB):
+    from .models import AssetQuote
+    from .services.portfolio import latest_close
+    asset=db.scalar(select(Asset).where(Asset.ticker==ticker))
+    if not asset:raise HTTPException(404,'Ativo não encontrado')
+    quote=db.get(AssetQuote,asset.id)
+    close=latest_close(db,asset.id,date.today())
+    return exact_json({'ticker':ticker,'quote':None if quote is None else {k:getattr(quote,k) for k in ['price','change','change_percent','previous_close','day_high','day_low','week52_high','week52_low','volume','market_cap','quote_time','short_name','logo_url','fetched_at']},'close':None if close is None else {'date':close.price_date,'close':close.close,'source':close.source}})
+
+@app.get('/api/v1/assets/{ticker}/dividends', dependencies=private)
+def asset_dividends(ticker: str, db: DB):
+    from .models import Dividend
+    from .providers import brapi
+    from .services.market_data import dividends_12m
+    asset=db.scalar(select(Asset).where(Asset.ticker==ticker))
+    if not asset:raise HTTPException(404,'Ativo não encontrado')
+    rows=[{'label':d.label,'rate':d.rate,'ex_date':d.ex_date,'payment_date':d.payment_date,'related_to':d.related_to} for d in db.scalars(select(Dividend).where(Dividend.asset_id==asset.id).order_by(Dividend.ex_date.desc(),Dividend.id.desc()).limit(200))]
+    available=brapi.plan()['dividends'] and 'dividends' not in brapi.blocked_features(db) and bool(brapi.token())
+    return exact_json({'available':available,'per_share_12m':dividends_12m(db,asset.id),'items':rows,'note':None if available else 'Proventos exigem token brapi em plano Startup ou superior (BRAPI_PLAN). No plano gratuito, informe o preço teto manualmente.'})
+
+@app.post('/api/v1/quotes/refresh', dependencies=private)
+def refresh_quotes_now(db: DB):
+    from .providers import brapi
+    from .services.market_data import refresh_quotes,last_fetch
+    from datetime import datetime,timedelta,timezone
+    if not brapi.token():raise HTTPException(422,'Configure BRAPI_TOKEN no .env para atualizar cotações durante o pregão.')
+    latest=last_fetch(db)
+    if latest is not None:
+        if latest.tzinfo is None:latest=latest.replace(tzinfo=timezone.utc)
+        wait=timedelta(minutes=brapi.plan()['refresh_minutes'])-(datetime.now(timezone.utc)-latest)
+        if wait>timedelta(0):
+            minutes=max(1,int(wait.total_seconds()//60))
+            raise HTTPException(429,f'Cotações já atualizadas há pouco. O plano {brapi.plan()["label"]} atualiza a cada {brapi.plan()["refresh_minutes"]} min; tente em {minutes} min.')
+    with httpx.Client(timeout=30,follow_redirects=True) as client:
+        updated,errors=refresh_quotes(db,client,manual=True)
+    return {'updated':updated,'errors':errors,'budget':brapi.budget(db)}
+
+JOB_LABELS={'initial_sync':'Primeira coleta de novos ativos','manual_analysis':'Recálculo manual','daily_prices':'Fechamentos B3','daily_verificaacoes':'Preço teto (VerificaAções)','daily_snapshot':'Foto diária da carteira','daily_fundamentals':'Balanços CVM','daily_valuation':'Valuation','daily_indicators':'Indicadores','daily_prudential':'Dados bancários BCB','daily_scores':'Saúde financeira','daily_sector_benchmark':'Comparação setorial','daily_integrity':'Integridade','daily_backup':'Backup cifrado'}
+
+@app.get('/api/v1/status', dependencies=private)
+def system_status(db: DB):
+    """One readable answer to: is my data fresh, and is anything wrong?"""
+    from datetime import datetime,timedelta,timezone
+    from zoneinfo import ZoneInfo
+    from .providers import brapi
+    from .services.market_data import last_fetch,refresh_interval,held_assets,market_open
+    zone=ZoneInfo(os.environ.get('APP_TIMEZONE','America/Sao_Paulo'))
+    current=datetime.now(zone)
+    hour=int(os.environ.get('APP_SYNC_HOUR','23'))
+    next_run=current.replace(hour=hour,minute=0,second=0,microsecond=0)
+    if next_run<=current:next_run+=timedelta(days=1)
+    pending=db.scalar(select(Job.id).where(Job.job_type=='initial_sync',Job.status.in_(['queued','running'])).limit(1)) is not None
+    latest={}
+    for job in db.scalars(select(Job).order_by(Job.id.desc()).limit(300)):
+        latest.setdefault(job.job_type,job)
+    stages=[{'job_type':name,'label':JOB_LABELS.get(name,name),'status':job.status,'finished_at':job.finished_at,'started_at':job.started_at,'problems':[line for line in (job.error_message or '').split('\n') if line][:20]} for name,job in latest.items()]
+    stages.sort(key=lambda s:list(JOB_LABELS).index(s['job_type']) if s['job_type'] in JOB_LABELS else 99)
+    assets=held_assets(db)
+    token=bool(brapi.token())
+    info=brapi.budget(db) if token else None
+    record=brapi.usage_record(db) if token else None
+    interval=refresh_interval(db,len(assets)) if token and assets else None
+    fetched=last_fetch(db)
+    db.commit()
+    plan=brapi.plan()
+    return exact_json({'now':current,'next_daily_sync':next_run,'initial_sync_pending':pending,'market_open':market_open(current),
+        'brapi':{'token_configured':token,'plan':brapi.plan_name(),'plan_label':plan['label'],'refresh_minutes':plan['refresh_minutes'],'history_range':plan['history_range'],'dividends':plan['dividends'] and not (record and 'dividends' in json.loads(record.blocked_features_json or '[]')),'budget':info,'last_error':record.last_error if record else None,'auto_refresh_minutes':interval,'last_quote_at':fetched},
+        'stages':stages,'problems':sum(1 for s in stages if s['status'] in ('error','partial'))})

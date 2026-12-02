@@ -56,7 +56,7 @@ def test_crud_and_incomplete_valuation(client):
     assert client.delete(f'/api/v1/positions/{id}').status_code == 204
     assert client.get('/api/v1/portfolio').json()['positions'] == []
 
-@pytest.mark.parametrize('ticker',['ABCD11','PETR4F','AAPL34','XXXX0'])
+@pytest.mark.parametrize('ticker',['ABCD12','ABCD10','PETR4F','AAPL34','XXXX0'])
 def test_reject_non_stock_codes(client,ticker):
     assert client.post('/api/v1/positions',json={'ticker':ticker,'quantity':'1','average_price':'1'}).status_code == 422
 

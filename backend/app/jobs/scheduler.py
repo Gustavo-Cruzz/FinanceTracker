@@ -11,7 +11,6 @@ import httpx
 from sqlalchemy import select, text
 from app.database import Session, engine
 from app.models import Asset, Company, Position, Price, Job, now
-from app.providers.brapi import quote
 from app.services.fundamentals import register_asset, sync_fundamentals
 from app.services.indicators import recalculate
 from app.services.market import save_observation,estimate_from_capital
@@ -57,13 +56,7 @@ def update_prices(db,client,current):
             existing=db.scalar(select(Price).where(Price.asset_id==asset.id,Price.price_date==close['price_date'],Price.source=='b3-cotahist'))
             if not existing:db.add(Price(asset_id=asset.id,price_date=close['price_date'],close=close['close'],source='b3-cotahist',source_url=close['source_url'],raw_json=json.dumps({'raw_line':close['raw_line'],'quotation_factor':close.get('quotation_factor',1)})))
             db.commit()
-            # Optional token-based enrichment; a failure never discards the official close.
-            if os.environ.get('BRAPI_TOKEN'):
-                try:
-                    result=quote(ticker,client,allow_intraday_cap=True)
-                    save_observation(db,asset.company_id,result);db.commit()
-                except Exception as exc:
-                    db.rollback();errors.append(f'{ticker}: fechamento B3 salvo; complemento brapi: {safe_error(exc)}')
+            # Delayed brapi quotes and market cap are collected by the budget-aware market tick.
         except Exception as exc:
             db.rollback();errors.append(f'{ticker}: {safe_error(exc)}')
     return errors
@@ -205,6 +198,20 @@ def run_daily():
         finally:
             lock.execute(text('SELECT pg_advisory_unlock(8340291)'))
 
+def run_market_tick():
+    """Quotes, history, dividends and ticker catalog within the brapi monthly budget."""
+    from app.services.market_data import tick
+    with engine.connect() as lock:
+        postgres=engine.dialect.name=='postgresql'
+        if postgres and not lock.scalar(text('SELECT pg_try_advisory_lock(8340292)')):
+            return
+        try:
+            with Session() as db, httpx.Client(timeout=30,follow_redirects=True) as client:
+                for error in tick(db,client):
+                    logging.warning('Dados de mercado: %s',error)
+        finally:
+            if postgres:lock.execute(text('SELECT pg_advisory_unlock(8340292)'))
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--once',action='store_true',help='Verificar uma vez o horário e as etapas pendentes, sem contornar o limite diário')
@@ -214,6 +221,10 @@ if __name__=='__main__':
             run_daily()
         except Exception:
             logging.exception('Falha no agendador')
+        try:
+            run_market_tick()
+        except Exception:
+            logging.exception('Falha na atualização de mercado')
         if options.once:
             break
         time.sleep(60)

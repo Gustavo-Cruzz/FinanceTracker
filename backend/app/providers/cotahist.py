@@ -6,6 +6,7 @@ import zipfile
 from datetime import date,timedelta
 from decimal import Decimal
 from pathlib import Path
+from app.providers.b3 import equity_isin
 
 BASE='https://bvmf.bmfbovespa.com.br/InstDados/SerHist/'
 SOURCE='b3-cotahist'
@@ -57,7 +58,7 @@ def parse(path,day,expected):
                 if ticker not in expected or text[24:27]!='010' or text[10:12]!='02':continue
                 if text[2:10]!=day.strftime('%Y%m%d') or text[52:56].strip()!='R$':raise CotahistError('Data/moeda da ação diverge no COTAHIST')
                 isin=text[230:242].strip()
-                if isin!=expected[ticker] or not isin.startswith('BR') or isin[6:8]!='AC':raise CotahistError(f'ISIN de {ticker} mudou; revisão de identidade necessária')
+                if isin!=expected[ticker] or not equity_isin(ticker,isin):raise CotahistError(f'ISIN de {ticker} mudou; revisão de identidade necessária')
                 factor=int(text[210:217])
                 if factor<=0:raise CotahistError('Fator de cotação inválido')
                 close=Decimal(text[108:121])/100/Decimal(factor)

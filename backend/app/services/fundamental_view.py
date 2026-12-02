@@ -102,7 +102,17 @@ def fundamental_view(db,ticker,today=None):
         if len(quarters)==20:checks.append({'label':'Lucro nos últimos 20 trimestres','passed':all(v>0 for v in quarters),'detail':'Lucro líquido consolidado nos últimos 20 trimestres completos'})
     if get('roe') is not None:checks.append({'label':'ROE acima de 10%','passed':get('roe')>Decimal('0.10'),'detail':'ROE TTM sobre patrimônio médio'})
     if not bank and gross is not None and equity is not None and equity>0:checks.append({'label':'Dívida financeira bruta menor que o patrimônio','passed':gross<equity,'detail':'Empréstimos e financiamentos; não inclui automaticamente arrendamentos'})
+    from app.models import AssetQuote
+    from app.services.market_data import dividends_12m
+    quote=db.get(AssetQuote,asset.id)
+    current_price=quote.price if quote is not None else (price.close if price else None)
+    dps=dividends_12m(db,asset.id,today)
+    dividend_data=None
+    if dps is not None:
+        dy=dps/current_price if current_price else None
+        add('Valuation','Dividend yield 12m',dy,'Proventos por ação com data-com nos últimos 12 meses / cotação atual','percent')
+        dividend_data={'per_share_12m':str(dps),'yield':str(dy) if dy is not None else None,'bazin':str(dps/Decimal('0.06')) if dps>0 else None,'formula':'Preço teto de Bazin = proventos por ação em 12 meses / 6%','source':'brapi'}
     external=db.scalar(select(ExternalFundamentalSnapshot).where(ExternalFundamentalSnapshot.asset_id==asset.id).order_by(ExternalFundamentalSnapshot.observed_at.desc(),ExternalFundamentalSnapshot.id.desc()).limit(1))
     external_data={'source_url':external.source_url,'observed_at':external.observed_at,'values':json.loads(external.data_json)} if external else None
     manual=db.get(ManualBazin,asset.id)
-    return {'manual_bazin':{'value':str(manual.value),'updated_at':manual.updated_at} if manual else None,'external':external_data,'ticker':ticker,'reference_date':ref,'stale':ref is None or (today-ref).days>180,'market_date':market.price_date if market else None,'market_source':market.source if market else None,'market_stale':cap is None,'price':price.close if price else None,'price_date':price.price_date if price else None,'items':rows,'checklist':checks,'graham':valuation,'note':'Múltiplos por capitalização usam patrimônio consolidado e EBITDA calculado; podem diferir de outros fornecedores. Não são recomendação.'}
+    return {'dividends':dividend_data,'current_price':str(current_price) if current_price is not None else None,'manual_bazin':{'value':str(manual.value),'updated_at':manual.updated_at} if manual else None,'external':external_data,'ticker':ticker,'reference_date':ref,'stale':ref is None or (today-ref).days>180,'market_date':market.price_date if market else None,'market_source':market.source if market else None,'market_stale':cap is None,'price':price.close if price else None,'price_date':price.price_date if price else None,'items':rows,'checklist':checks,'graham':valuation,'note':'Múltiplos por capitalização usam patrimônio consolidado e EBITDA calculado; podem diferir de outros fornecedores. Não são recomendação.'}

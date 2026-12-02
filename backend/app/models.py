@@ -258,3 +258,60 @@ class ManualBazin(Base):
     asset_id: Mapped[int]=mapped_column(ForeignKey('assets.id'),primary_key=True)
     value: Mapped[Decimal]=mapped_column(Numeric(20,8))
     updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now,onupdate=now)
+
+class AssetQuote(Base):
+    """Latest delayed market quote per asset (brapi). Never stored as an official close."""
+    __tablename__='asset_quotes'
+    asset_id: Mapped[int]=mapped_column(ForeignKey('assets.id'),primary_key=True)
+    price: Mapped[Decimal]=mapped_column(Numeric(20,8))
+    change: Mapped[Decimal | None]=mapped_column(Numeric(20,8))
+    change_percent: Mapped[Decimal | None]=mapped_column(Numeric(20,8))
+    previous_close: Mapped[Decimal | None]=mapped_column(Numeric(20,8))
+    day_high: Mapped[Decimal | None]=mapped_column(Numeric(20,8))
+    day_low: Mapped[Decimal | None]=mapped_column(Numeric(20,8))
+    week52_high: Mapped[Decimal | None]=mapped_column(Numeric(20,8))
+    week52_low: Mapped[Decimal | None]=mapped_column(Numeric(20,8))
+    volume: Mapped[Decimal | None]=mapped_column(Numeric(30,0))
+    market_cap: Mapped[Decimal | None]=mapped_column(Numeric(30,8))
+    quote_time: Mapped[datetime]=mapped_column(DateTime(timezone=True))
+    short_name: Mapped[str | None]=mapped_column(Text)
+    logo_url: Mapped[str | None]=mapped_column(Text)
+    source: Mapped[str]=mapped_column(String(40),default='brapi-v2')
+    fetched_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+class Dividend(Base):
+    __tablename__='dividends'
+    __table_args__=(UniqueConstraint('asset_id','label','ex_date','payment_date','rate'),)
+    id: Mapped[int]=mapped_column(primary_key=True)
+    asset_id: Mapped[int]=mapped_column(ForeignKey('assets.id'),index=True)
+    label: Mapped[str]=mapped_column(String(40))
+    rate: Mapped[Decimal]=mapped_column(Numeric(20,10))
+    ex_date: Mapped[date | None]=mapped_column(Date)
+    payment_date: Mapped[date | None]=mapped_column(Date)
+    approved_on: Mapped[date | None]=mapped_column(Date)
+    related_to: Mapped[str | None]=mapped_column(Text)
+    source: Mapped[str]=mapped_column(String(40),default='brapi-v2')
+    fetched_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+class ProviderUsage(Base):
+    """Monthly request accounting so the free plan quota is never exhausted by accident."""
+    __tablename__='provider_usage'
+    __table_args__=(UniqueConstraint('provider','period'),)
+    id: Mapped[int]=mapped_column(primary_key=True)
+    provider: Mapped[str]=mapped_column(String(30))
+    period: Mapped[str]=mapped_column(String(7))
+    requests: Mapped[int]=mapped_column(default=0)
+    remaining_reported: Mapped[int | None]
+    last_status: Mapped[int | None]
+    last_error: Mapped[str | None]=mapped_column(Text)
+    blocked_features_json: Mapped[str]=mapped_column(Text,default='[]')
+    updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now,onupdate=now)
+
+class TickerCatalog(Base):
+    __tablename__='ticker_catalog'
+    symbol: Mapped[str]=mapped_column(String(12),primary_key=True)
+    name: Mapped[str]=mapped_column(Text)
+    sub_type: Mapped[str | None]=mapped_column(String(20))
+    sector: Mapped[str | None]=mapped_column(Text)
+    logo_url: Mapped[str | None]=mapped_column(Text)
+    updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)

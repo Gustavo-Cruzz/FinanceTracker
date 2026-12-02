@@ -10,6 +10,11 @@ from .rules import default_rules, select_model, validate_rules
 from app.services.market import latest_observation
 
 D=Decimal
+# A partial score needs at least this share of the model's weight, and never
+# without the criteria that define the sector (capital and credit for banks).
+MIN_COVERAGE=D('0.70')
+ESSENTIAL={'banking':{'capital_ratio','default_ratio'}}
+SCORING_METHOD='cobertura-minima-70-v1'
 
 def interpolate(value,points):
     points=[(D(str(x)),D(str(y))) for x,y in points]
@@ -98,15 +103,18 @@ def evaluate_company(db,company_id,today=None):
     values['ev_ebitda']=(market.market_cap+net_debt)/ebitda if market_fresh and ebitda is not None and ebitda>0 and net_debt is not None else None
     stale=not periods or (today-reference).days>180
     missing=[];details=[]
-    score=D(0)
+    score=D(0);covered=D(0)
     for criterion in rules['criteria']:
         code=criterion['metric_code'];value=values.get(code)
         note=interpolate(value,criterion['points']).quantize(D('0.01'),rounding=ROUND_HALF_UP) if value is not None and not stale else None
+        weight=D(str(criterion['weight']))
         if note is None:missing.append(code)
-        else:score+=D(str(criterion['weight']))*note
-        explanation=criterion['label']+': '+('dados ausentes, desatualizados ou fórmula não aplicável; peso não redistribuído' if note is None else f'valor {value}; interpolação da curva {criterion["points"]}, peso {criterion["weight"]}')
-        details.append({'criterion_code':criterion['code'],'metric_code':code,'metric_value':value,'weight':D(str(criterion['weight'])),'score':note,'explanation':explanation})
-    score=None if missing else score.quantize(D('0.01'),rounding=ROUND_HALF_UP)
+        else:score+=weight*note;covered+=weight
+        explanation=criterion['label']+': '+('dados ausentes, desatualizados ou fórmula não aplicável; fica fora da nota' if note is None else f'valor {value}; interpolação da curva {criterion["points"]}, peso {criterion["weight"]}')
+        details.append({'criterion_code':criterion['code'],'metric_code':code,'metric_value':value,'weight':weight,'score':note,'explanation':explanation})
+    essential_missing=ESSENTIAL.get(model,set())&set(missing)
+    if stale or covered<MIN_COVERAGE or essential_missing or not covered:score=None
+    else:score=(score/covered).quantize(D('0.01'),rounding=ROUND_HALF_UP)
     alerts=critical_alerts(metrics,reference,model)
     market_provenance=json.loads(market.raw_json) if market else {}
     if market_provenance.get('quality')=='estimated':
@@ -116,7 +124,7 @@ def evaluate_company(db,company_id,today=None):
     if latest!=reference:
         known={a['code'] for a in alerts}
         alerts.extend(a for a in critical_alerts(metrics,latest,model) if a['code'] not in known)
-    payload={'evaluation_date':today.isoformat(),'company_sector':company.sector,'company_industry':company.industry,'metric_ids':metric_ids,'values':{k:str(v) if v is not None else None for k,v in values.items()},'market_observation_id':market.id if market else None,'market_date':market.price_date.isoformat() if market else None,'market_cap':str(market.market_cap) if market else None,'market_source':market.source if market else None,'market_provenance':market_provenance,'ev_definition':'Capitalização + dívida financeira líquida; sem ajuste automático de arrendamentos/minoritários','alerts':alerts,'missing':missing,'stale':stale,'rules':rules}
+    payload={'evaluation_date':today.isoformat(),'company_sector':company.sector,'company_industry':company.industry,'metric_ids':metric_ids,'values':{k:str(v) if v is not None else None for k,v in values.items()},'market_observation_id':market.id if market else None,'market_date':market.price_date.isoformat() if market else None,'market_cap':str(market.market_cap) if market else None,'market_source':market.source if market else None,'market_provenance':market_provenance,'ev_definition':'Capitalização + dívida financeira líquida; sem ajuste automático de arrendamentos/minoritários','alerts':alerts,'missing':missing,'stale':stale,'rules':rules,'coverage':str(covered),'scoring_method':SCORING_METHOD}
     encoded=canonical(payload)
     fingerprint=hashlib.sha256(encoded.encode()).hexdigest()
     existing=db.scalar(select(HealthScore).where(HealthScore.company_id==company_id,HealthScore.reference_date==reference,HealthScore.rule_id==rule.id,HealthScore.input_hash==fingerprint))
