@@ -98,6 +98,41 @@ def test_quota_reserve_blocks_automatic_but_not_manual_calls(db):
     assert updated == ['PETR3', 'PETR4']
 
 
+def test_short_window_rate_limit_header_does_not_consume_monthly_quota(db):
+    def handler(request):
+        return httpx.Response(200, headers={'RateLimit-Limit': '20', 'RateLimit-Remaining': '20', 'RateLimit-Reset': '60'}, json={'results': [quote_item(request.url.params['symbols'])]})
+    client, calls = client_for(handler)
+    for _ in range(2):
+        updated, errors = market_data.refresh_quotes(db, client)
+        assert updated == ['PETR3', 'PETR4'] and errors == []
+    assert len(calls) == 4
+    assert brapi.budget(db)['remaining'] == 996
+
+
+def test_reported_plan_balance_limits_budget_until_it_expires(db):
+    def handler(request):
+        return httpx.Response(200, headers={'RateLimit-Limit': '1000', 'RateLimit-Remaining': '50'}, json={'results': [quote_item(request.url.params['symbols'])]})
+    client, _ = client_for(handler)
+    brapi.Brapi(db, client).quotes(['PETR4'])
+    record = brapi.usage_record(db)
+    info = brapi.budget(db)
+    assert info['remaining'] == 50 and info['spendable'] == 0
+    # The quota may have renewed on the billing date: a day later, probe again.
+    record.updated_at = datetime.now(timezone.utc) - timedelta(hours=25)
+    db.commit()
+    assert brapi.budget(db)['spendable'] > 0
+
+
+def test_rate_limited_refresh_waits_before_retrying(db, monkeypatch):
+    monkeypatch.setattr(market_data, 'catalog_stale', lambda db: False)
+    monkeypatch.setattr(market_data, 'needs_history', lambda db, asset: False)
+    client, calls = client_for(lambda request: httpx.Response(429))
+    start = datetime(2026, 12, 2, 19, 0, tzinfo=ZONE)
+    for minutes, expected in [(0, 1), (1, 1), (29, 1), (30, 2)]:
+        market_data.tick(db, client, start + timedelta(minutes=minutes))
+        assert len(calls) == expected
+
+
 def test_plan_restriction_is_remembered(db):
     client, calls = client_for(lambda r: httpx.Response(403, json={'error': True}))
     asset = db.scalar(select(Asset).where(Asset.ticker == 'PETR4'))

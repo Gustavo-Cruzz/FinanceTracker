@@ -103,6 +103,13 @@ def usage_record(db,period=None):
 def blocked_features(db):
     return set(json.loads(usage_record(db).blocked_features_json or '[]'))
 
+def report_is_fresh(record,moment):
+    """The quota renews on the billing date, so an old balance must not block calls until month end."""
+    updated=record.updated_at
+    if updated is None:return True
+    if updated.tzinfo is None:updated=updated.replace(tzinfo=timezone.utc)
+    return moment-updated<timedelta(hours=24)
+
 def budget(db,moment=None):
     """Requests still available this month and a fair daily share of them."""
     moment=moment or datetime.now(ZoneInfo('America/Sao_Paulo'))
@@ -110,7 +117,7 @@ def budget(db,moment=None):
     limit=plan()['monthly']
     used=record.requests
     remaining=limit-used
-    if record.remaining_reported is not None:remaining=min(remaining,record.remaining_reported)
+    if record.remaining_reported is not None and report_is_fresh(record,moment):remaining=min(remaining,record.remaining_reported)
     spendable=max(0,remaining-int(limit*RESERVE))
     days_left=calendar.monthrange(moment.year,moment.month)[1]-moment.day+1
     return {'limit':limit,'used':used,'remaining':max(0,remaining),'spendable':spendable,'daily':spendable//max(1,days_left),'period':record.period}
@@ -134,8 +141,13 @@ class Brapi:
         response=self.client.get(BASE+path,params=params,headers=headers,timeout=30)
         if authenticated:
             record.requests+=1
-            remaining=response.headers.get('RateLimit-Remaining')
-            if remaining is not None and remaining.isdigit():record.remaining_reported=int(remaining)
+            remaining=response.headers.get('RateLimit-Remaining','')
+            window=response.headers.get('RateLimit-Limit','')
+            # Some symbols (PETR4) answer with a 20-per-minute window in the same headers;
+            # only a window as large as the plan's quota describes the monthly balance.
+            if remaining.isdigit() and window.isdigit() and int(window)>=plan()['monthly']:
+                record.remaining_reported=int(remaining)
+                record.updated_at=datetime.now(timezone.utc)
         record.last_status=response.status_code
         if response.status_code==403:
             blocked=set(json.loads(record.blocked_features_json or '[]'))|{feature}

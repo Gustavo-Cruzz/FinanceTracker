@@ -211,7 +211,8 @@ def tick(db, client, moment=None):
             errors.append(f'catálogo de tickers: {type(exc).__name__}')
     if not brapi.token():
         return errors
-    if quotes_due(db, moment):
+    # A failed or rate-limited refresh leaves quotes due; wait one plan interval before retrying.
+    if quotes_due(db, moment) and attempt_allowed('quotes', 0, current, hours=brapi.plan()['refresh_minutes'] / 60):
         errors.extend(refresh_quotes(db, client)[1])
     for asset in held_assets(db):
         try:
