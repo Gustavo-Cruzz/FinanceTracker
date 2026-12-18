@@ -97,13 +97,25 @@ Antes do primeiro push, revise `git status --short` e `git diff --cached --name-
 - Restauração real verificada em banco temporário, com contagens e versão de migração comparadas.
 - Limite persistente de tentativas de acesso, identidade do proxy assinada, corpo limitado e perfil Caddy HTTPS para VPS.
 
+## Aportes e extrato da B3
+
+A tela **Aportes** calcula quantidade, preço médio, aportes por mês e resultado das vendas a partir das operações:
+
+1. Na [Área do Investidor da B3](https://www.investidor.b3.com.br), exporte o extrato de **Negociação** em Excel. Ele reúne todas as suas corretoras.
+2. Em Aportes, escolha o arquivo e confira a prévia. Nada é gravado antes de você confirmar, e uma importação pode ser desfeita.
+3. Resolva as pendências, se houver: saldo inicial para compras anteriores ao extrato, desdobramento, bonificação ou troca de código (por exemplo, ELET3 para AXIA3).
+
+Uma posição já cadastrada só passa a ser calculada quando a quantidade bate com a das operações ou quando você escolhe usar o valor calculado. Entram ações e units; fundos, ETFs, BDRs, opções e direitos são ignorados e listados. O extrato não traz corretagem nem taxas. Regras de cálculo: [docs/FINANCIAL-METHODOLOGY.md](docs/FINANCIAL-METHODOLOGY.md).
+
+Cada pessoa deve usar o próprio `BRAPI_TOKEN`: os [termos da brapi](https://brapi.dev/legal/terms-of-use) proíbem repassar o acesso à API a terceiros.
+
 ## Comparação e verificação
 
 A tela Saúde compara indicadores com pares do mesmo setor cadastral CVM, data-base e consolidação. Mostra mediana, cobertura, exclusões e contas utilizadas; menos de três pares válidos deixa a mediana indisponível. O setor é amplo e não há filtro de liquidez ou ranking de toda a bolsa.
 
-A verificação inclui 60 testes Python, Compose/PostgreSQL, fontes reais de três setores, restauração de backup e testes de navegador desktop/celular. Evidências e limites: [docs/requirements-checklist.md](docs/requirements-checklist.md) e [docs/qa/REPORT.md](docs/qa/REPORT.md).
+A verificação inclui 114 testes Python, Compose/PostgreSQL, fontes reais de três setores, restauração de backup e testes de navegador desktop/celular. Evidências e limites: [docs/requirements-checklist.md](docs/requirements-checklist.md) e [docs/qa/REPORT.md](docs/qa/REPORT.md).
 
-Não exponha a instalação diretamente na internet: a autenticação Basic da API exige HTTPS quando utilizada remotamente. Com "Manter conectado neste navegador" (padrão), as credenciais ficam no `localStorage` e sobrevivem a recarregamentos e ao fechamento do navegador até você clicar em Sair; sem essa opção, ficam no `sessionStorage` da aba. Não use "Manter conectado" em computadores compartilhados. Não há apuração tributária, operações individuais, proventos atribuídos ou rentabilidade histórica.
+Não exponha a instalação diretamente na internet: a autenticação Basic da API exige HTTPS quando utilizada remotamente. Com "Manter conectado neste navegador" (padrão), as credenciais ficam no `localStorage` e sobrevivem a recarregamentos e ao fechamento do navegador até você clicar em Sair; sem essa opção, ficam no `sessionStorage` da aba. Não use "Manter conectado" em computadores compartilhados. Não há apuração tributária, proventos atribuídos ou rentabilidade histórica.
 
 ## Desenvolvimento e testes
 

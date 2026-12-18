@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, UniqueConstraint, CheckConstraint, Text
+from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, UniqueConstraint, CheckConstraint, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 from .database import Base
 
@@ -35,6 +35,10 @@ class Position(Base):
     asset_id: Mapped[int] = mapped_column(ForeignKey('assets.id'), unique=True)
     quantity: Mapped[Decimal] = mapped_column(Numeric(20, 8))
     average_price: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    # When true, quantity and average price come from the trade ledger; manual_* keep what the user had typed.
+    ledger_managed: Mapped[bool] = mapped_column(default=False, server_default=false())
+    manual_quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 8))
+    manual_average_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 8))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
 class Price(Base):
@@ -315,3 +319,47 @@ class TickerCatalog(Base):
     sector: Mapped[str | None]=mapped_column(Text)
     logo_url: Mapped[str | None]=mapped_column(Text)
     updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+class TradeImport(Base):
+    __tablename__='trade_imports'
+    id: Mapped[int]=mapped_column(primary_key=True)
+    source: Mapped[str]=mapped_column(String(30))
+    filename: Mapped[str]=mapped_column(String(200))
+    content_hash: Mapped[str]=mapped_column(String(64))
+    rows_added: Mapped[int]
+    rows_duplicate: Mapped[int]
+    ignored_json: Mapped[str]=mapped_column(Text)
+    imported_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+class Trade(Base):
+    """One purchase or sale. Keyed by ticker, not asset: old codes may no longer exist at B3."""
+    __tablename__='trades'
+    __table_args__=(CheckConstraint('quantity > 0'),CheckConstraint('price >= 0'),CheckConstraint('fees >= 0'),CheckConstraint("side IN ('buy','sell')"))
+    id: Mapped[int]=mapped_column(primary_key=True)
+    ticker: Mapped[str]=mapped_column(String(12),index=True)
+    trade_date: Mapped[date]=mapped_column(Date)
+    side: Mapped[str]=mapped_column(String(4))
+    quantity: Mapped[Decimal]=mapped_column(Numeric(20,8))
+    price: Mapped[Decimal]=mapped_column(Numeric(20,8))
+    fees: Mapped[Decimal]=mapped_column(Numeric(20,8),default=Decimal(0),server_default='0')
+    institution: Mapped[str | None]=mapped_column(String(200))
+    source: Mapped[str]=mapped_column(String(30))
+    external_id: Mapped[str]=mapped_column(String(64),unique=True)
+    import_id: Mapped[int | None]=mapped_column(ForeignKey('trade_imports.id'))
+    raw_json: Mapped[str | None]=mapped_column(Text)
+    created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+class LedgerEvent(Base):
+    """Opening balance, split/grouping (factor), bonus shares or ticker change."""
+    __tablename__='ledger_events'
+    __table_args__=(CheckConstraint("kind IN ('opening','split','bonus','rename')"),)
+    id: Mapped[int]=mapped_column(primary_key=True)
+    ticker: Mapped[str]=mapped_column(String(12),index=True)
+    event_date: Mapped[date]=mapped_column(Date)
+    kind: Mapped[str]=mapped_column(String(10))
+    quantity: Mapped[Decimal | None]=mapped_column(Numeric(20,8))
+    unit_cost: Mapped[Decimal | None]=mapped_column(Numeric(20,8))
+    factor: Mapped[Decimal | None]=mapped_column(Numeric(20,8))
+    target_ticker: Mapped[str | None]=mapped_column(String(12))
+    note: Mapped[str | None]=mapped_column(String(300))
+    created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)

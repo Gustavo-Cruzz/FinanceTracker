@@ -4,17 +4,22 @@ import secrets
 import httpx
 from decimal import Decimal
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
+import base64
+import binascii
+import uuid
 from fastapi import Depends, FastAPI, HTTPException, status, Request
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from .database import session
-from .models import Asset, Company, Position, Price, Job, FinancialReport, FinancialFact, FinancialMetric, ManualBazin
+from .models import Asset, Company, Position, Price, Job, FinancialReport, FinancialFact, FinancialMetric, ManualBazin, Trade, LedgerEvent
+from .services import ledger
+from .providers.b3_extrato import ExtratoError, MAX_BYTES
 from .services.fundamentals import register_asset
 from .providers.cvm import CVMError
 from .providers.b3 import RegistryError
@@ -62,10 +67,13 @@ def create_position(data: PositionInput, db: DB):
         except IntegrityError:
             db.rollback()
             raise HTTPException(409, 'Ativo cadastrado simultaneamente. Atualize a carteira.')
+    managed_or_pending = db.scalar(select(Trade.id).where(Trade.ticker == data.ticker).limit(1))
     position = Position(asset_id=asset.id, quantity=data.quantity, average_price=data.average_price)
     db.add(position)
     db.add(Job(job_type='initial_sync', status='queued'))
     try:
+        if managed_or_pending:
+            ledger.reconcile(db)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -85,10 +93,13 @@ def edit_position(position_id: int, data: PositionEdit, db: DB):
     position = db.get(Position, position_id)
     if not position:
         raise HTTPException(404, 'Posição não encontrada')
+    if position.ledger_managed:
+        raise HTTPException(409, 'Posição calculada pelas operações. Corrija em Aportes.')
     for field, value in data.model_dump(exclude_unset=True).items():
         if value is None:
             raise HTTPException(422, 'Quantidade e preço não podem ser nulos')
         setattr(position, field, value)
+    ledger.reconcile(db)
     db.commit()
     return exact_json({'id': position.id, 'quantity': position.quantity, 'average_price': position.average_price})
 
@@ -97,6 +108,8 @@ def delete_position(position_id: int, db: DB):
     position = db.get(Position, position_id)
     if not position:
         raise HTTPException(404, 'Posição não encontrada')
+    if position.ledger_managed:
+        raise HTTPException(409, 'Posição calculada pelas operações. Corrija em Aportes.')
     db.delete(position)
     db.commit()
 
@@ -401,7 +414,7 @@ def refresh_quotes_now(db: DB):
         updated,errors=refresh_quotes(db,client,manual=True)
     return {'updated':updated,'errors':errors,'budget':brapi.budget(db)}
 
-JOB_LABELS={'initial_sync':'Primeira coleta de novos ativos','manual_analysis':'Recálculo manual','daily_prices':'Fechamentos B3','daily_verificaacoes':'Preço teto (VerificaAções)','daily_snapshot':'Foto diária da carteira','daily_fundamentals':'Balanços CVM','daily_valuation':'Valuation','daily_indicators':'Indicadores','daily_prudential':'Dados bancários BCB','daily_scores':'Saúde financeira','daily_sector_benchmark':'Comparação setorial','daily_integrity':'Integridade','daily_backup':'Backup cifrado'}
+JOB_LABELS={'ledger_register':'Cadastro de ações importadas','initial_sync':'Primeira coleta de novos ativos','manual_analysis':'Recálculo manual','daily_prices':'Fechamentos B3','daily_verificaacoes':'Preço teto (VerificaAções)','daily_snapshot':'Foto diária da carteira','daily_fundamentals':'Balanços CVM','daily_valuation':'Valuation','daily_indicators':'Indicadores','daily_prudential':'Dados bancários BCB','daily_scores':'Saúde financeira','daily_sector_benchmark':'Comparação setorial','daily_integrity':'Integridade','daily_backup':'Backup cifrado'}
 
 @app.get('/api/v1/status', dependencies=private)
 def system_status(db: DB):
@@ -469,3 +482,143 @@ def compare(db: DB, tickers: str):
             'health':{'score':health.get('score'),'classification':health.get('classification'),'partial':health.get('partial',False)},
             'prices':[{'date':d,'close':c} for d,c in sorted(closes.items())],'history':history})
     return exact_json({'items':items})
+
+
+LEDGER_TICKER = r'^[A-Z][A-Z0-9]{3}([3-8]|11)$'
+
+class ExtratoInput(BaseModel):
+    filename: str = Field(min_length=1, max_length=200)
+    content_base64: str = Field(min_length=1, max_length=MAX_BYTES * 4 // 3 + 8)
+    confirm: bool = False
+
+class TradeInput(BaseModel):
+    ticker: str = Field(pattern=LEDGER_TICKER)
+    trade_date: date
+    side: Literal['buy', 'sell']
+    quantity: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
+    price: Decimal = Field(ge=0, max_digits=20, decimal_places=8)
+    fees: Decimal = Field(default=Decimal(0), ge=0, max_digits=20, decimal_places=8)
+
+class EventInput(BaseModel):
+    ticker: str = Field(pattern=LEDGER_TICKER)
+    event_date: date
+    kind: Literal['opening', 'split', 'bonus', 'rename']
+    quantity: Decimal | None = Field(default=None, gt=0, max_digits=20, decimal_places=8)
+    unit_cost: Decimal | None = Field(default=None, ge=0, max_digits=20, decimal_places=8)
+    factor: Decimal | None = Field(default=None, gt=0, max_digits=20, decimal_places=8)
+    target_ticker: str | None = Field(default=None, pattern=LEDGER_TICKER)
+    note: str | None = Field(default=None, max_length=300)
+
+    @model_validator(mode='after')
+    def required_fields(self):
+        if self.kind in ('opening', 'bonus') and (self.quantity is None or self.unit_cost is None):
+            raise ValueError('Informe quantidade e custo por ação')
+        if self.kind == 'split' and self.factor is None:
+            raise ValueError('Informe o fator')
+        if self.kind == 'rename':
+            if self.target_ticker is None or self.target_ticker == self.ticker:
+                raise ValueError('Informe o novo código')
+            self.factor = self.factor or Decimal(1)
+        return self
+
+def past_day(value):
+    if value > date.today():
+        raise HTTPException(422, 'A data não pode estar no futuro')
+
+def save_ledger(db):
+    """Reconcile and commit in one transaction, so positions never disagree with the ledger."""
+    try:
+        ledger.changed(db)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, 'Os dados mudaram durante a operação. Tente novamente.')
+
+@app.get('/api/v1/ledger', dependencies=private)
+def ledger_overview(db: DB):
+    return exact_json(ledger.overview(db))
+
+@app.get('/api/v1/ledger/trades', dependencies=private)
+def ledger_trades(db: DB, ticker: str = '', limit: int = 200, offset: int = 0):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, 'Paginação inválida')
+    query = select(Trade).order_by(Trade.trade_date.desc(), Trade.id.desc())
+    if ticker:
+        query = query.where(Trade.ticker == ticker.upper())
+    rows = list(db.scalars(query.limit(limit + 1).offset(offset)))
+    fields = ['id', 'ticker', 'trade_date', 'side', 'quantity', 'price', 'fees', 'institution', 'source']
+    return exact_json({'items': [{f: getattr(t, f) for f in fields} for t in rows[:limit]], 'more': len(rows) > limit})
+
+@app.post('/api/v1/ledger/import', dependencies=private)
+def ledger_import(data: ExtratoInput, db: DB):
+    """Preview by default: the same code runs and is rolled back, so it shows exactly what would change."""
+    try:
+        content = base64.b64decode(data.content_base64, validate=True)
+        result = ledger.import_b3(db, data.filename, content)
+        if data.confirm:
+            db.commit()
+        else:
+            db.rollback()
+    except binascii.Error:
+        raise HTTPException(422, 'Arquivo inválido')
+    except ExtratoError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc))
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, 'Os dados mudaram durante a importação. Tente novamente.')
+    return exact_json({**result, 'confirmed': data.confirm})
+
+@app.delete('/api/v1/ledger/imports/{import_id}', dependencies=private, status_code=204)
+def ledger_undo_import(import_id: int, db: DB):
+    try:
+        ledger.undo_import(db, import_id)
+    except ledger.LedgerError as exc:
+        raise HTTPException(404, str(exc))
+    db.commit()
+
+@app.post('/api/v1/ledger/trades', dependencies=private, status_code=201)
+def ledger_add_trade(data: TradeInput, db: DB):
+    past_day(data.trade_date)
+    trade = Trade(**data.model_dump(), source='manual', external_id='manual-' + uuid.uuid4().hex)
+    db.add(trade)
+    save_ledger(db)
+    return {'id': trade.id}
+
+@app.delete('/api/v1/ledger/trades/{trade_id}', dependencies=private, status_code=204)
+def ledger_delete_trade(trade_id: int, db: DB):
+    trade = db.get(Trade, trade_id)
+    if trade is None:
+        raise HTTPException(404, 'Operação não encontrada')
+    if trade.source != 'manual':
+        raise HTTPException(409, 'Operação importada. Desfaça a importação para removê-la.')
+    db.delete(trade)
+    save_ledger(db)
+
+@app.post('/api/v1/ledger/events', dependencies=private, status_code=201)
+def ledger_add_event(data: EventInput, db: DB):
+    past_day(data.event_date)
+    event = LedgerEvent(**data.model_dump())
+    db.add(event)
+    save_ledger(db)
+    return {'id': event.id}
+
+@app.delete('/api/v1/ledger/events/{event_id}', dependencies=private, status_code=204)
+def ledger_delete_event(event_id: int, db: DB):
+    event = db.get(LedgerEvent, event_id)
+    if event is None:
+        raise HTTPException(404, 'Lançamento não encontrado')
+    db.delete(event)
+    save_ledger(db)
+
+@app.post('/api/v1/ledger/adopt/{ticker}', dependencies=private, status_code=204)
+def ledger_adopt(ticker: str, db: DB):
+    try:
+        ledger.adopt(db, ticker.upper())
+    except ledger.LedgerError as exc:
+        raise HTTPException(409, str(exc))
+    db.commit()
+
+@app.post('/api/v1/ledger/retry', dependencies=private, status_code=204)
+def ledger_retry(db: DB):
+    save_ledger(db)

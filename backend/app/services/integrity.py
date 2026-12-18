@@ -1,6 +1,6 @@
 from decimal import Decimal
 from sqlalchemy import select,func,text
-from app.models import Position,Price,FinancialReport,FinancialFact,FinancialMetric,ScoreRule,IntegrityCheck
+from app.models import Position,Price,FinancialReport,FinancialFact,FinancialMetric,ScoreRule,IntegrityCheck,Trade
 from app.providers.cvm import canonical
 from .scoring.rules import validate_rules
 
@@ -23,7 +23,7 @@ def check_integrity(db,day):
     if db.get_bind().dialect.name=='postgresql':
         invalid=db.scalars(text("SELECT conname FROM pg_constraint WHERE contype='f' AND NOT convalidated"))
         issues.extend('Chave estrangeira não validada: '+name for name in invalid)
-    counts={model.__tablename__:db.scalar(select(func.count()).select_from(model)) for model in [Position,Price,FinancialReport,FinancialFact,FinancialMetric]}
+    counts={model.__tablename__:db.scalar(select(func.count()).select_from(model)) for model in [Position,Trade,Price,FinancialReport,FinancialFact,FinancialMetric]}
     record=IntegrityCheck(check_date=day,status='warning' if issues else 'ok',details_json=canonical({'checks':'Valores financeiros finitos, restrições de posições, presença de preços e regras; integridade referencial protegida por FKs do banco. Não é verificação física offline de páginas PostgreSQL.','counts':counts,'issues':issues}))
     db.add(record);db.commit()
     return record

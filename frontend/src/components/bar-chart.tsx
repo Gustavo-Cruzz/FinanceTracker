@@ -12,7 +12,7 @@ export default function BarChart({bars, format, label, height = 180}: {bars: Bar
   return (
     <div className="bar-chart" role="img" aria-label={label}>
       <div className="bar-area" style={{height}}>
-        <div className="bar-zero" style={{top: `${zero}%`}} />
+        <div className="bar-zero" style={{top: `calc(18px + (100% - 18px) * ${zero / 100})`}} />
         {bars.map(bar => {
           const v = bar.value;
           const size = v === null ? 0 : (Math.abs(v) / span) * 100;

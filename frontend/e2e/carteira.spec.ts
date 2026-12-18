@@ -3,7 +3,7 @@ import {readFileSync,mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 const settings=Object.fromEntries(readFileSync(resolve(__dirname,'../../.qa.env'),'utf8').split('\n').filter(l=>l.includes('=')).map(l=>{const index=l.indexOf('=');return [l.slice(0,index),l.slice(index+1)];}));
 const shots=resolve(__dirname,'../../docs/qa/screenshots');mkdirSync(shots,{recursive:true});
-const tabs=['Visão geral','Carteira','Empresas','Administração'];
+const tabs=['Visão geral','Carteira','Aportes','Empresas','Administração'];
 async function login(page:import('@playwright/test').Page){await page.goto('/');await page.getByLabel('Usuário',{exact:true}).fill(settings.APP_USER);await page.getByLabel('Senha',{exact:true}).fill(settings.APP_PASSWORD);await page.getByRole('button',{name:'Entrar na carteira'}).click();await expect(page.getByRole('heading',{name:'Visão geral',exact:true})).toBeVisible();}
 for(const viewport of [{name:'desktop',width:1440,height:1000},{name:'mobile',width:390,height:844}]){
  test(`@empty five empty screens ${viewport.name}`,async({page})=>{

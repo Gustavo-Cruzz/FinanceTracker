@@ -5,6 +5,7 @@ export type Position = {
   company: string;
   sector: string | null;
   logo_url: string | null;
+  ledger_managed: boolean;
   quantity: string;
   average_price: string;
   invested: string;
@@ -85,3 +86,51 @@ export type PortfolioHistory = {
 };
 
 export type Snapshot = {id: number; snapshot_date: string; captured_at: string; market_value: string | null; invested: string; unrealized_gain: string | null; complete: boolean};
+
+export type LedgerTicker = {
+  ticker: string;
+  status: 'ok' | 'closed' | 'registering' | 'unregistered' | 'divergent' | 'error';
+  message: string | null;
+  quantity: string;
+  average_price: string;
+  realized: string;
+  registered_quantity: string | null;
+  registered_average_price: string | null;
+  suggestion: {event_date: string; quantity: string; unit_cost: string | null} | null;
+  bought: string;
+  sold: string;
+  net: string;
+  trades: number;
+};
+
+export type IgnoredRow = {line: number; ticker: string; date: string; reason: string};
+
+export type ImportPreview = {
+  import_id: number | null;
+  confirmed: boolean;
+  added: number;
+  duplicates: number;
+  first_date: string | null;
+  last_date: string | null;
+  ignored: IgnoredRow[];
+  tickers: Omit<LedgerTicker, 'bought' | 'sold' | 'net' | 'trades'>[];
+};
+
+export type Trade = {id: number; ticker: string; trade_date: string; side: 'buy' | 'sell'; quantity: string; price: string; fees: string; institution: string | null; source: string};
+
+export type Ledger = {
+  bought: string;
+  sold: string;
+  net: string;
+  realized: string;
+  complete: boolean;
+  first_date: string | null;
+  last_date: string | null;
+  trade_count: number;
+  without_fees: number;
+  registering: boolean;
+  months: {month: string; bought: string; sold: string; net: string; realized: string}[];
+  tickers: LedgerTicker[];
+  events: {id: number; ticker: string; event_date: string; kind: 'opening' | 'split' | 'bonus' | 'rename'; quantity: string | null; unit_cost: string | null; factor: string | null; target_ticker: string | null; note: string | null}[];
+  imports: {id: number; filename: string; imported_at: string; added: number; duplicates: number; ignored: IgnoredRow[]}[];
+};

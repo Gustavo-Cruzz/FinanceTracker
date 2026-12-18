@@ -244,3 +244,12 @@ code{background:#eef3f4;padding:2px 6px;border-radius:5px;font-size:.85em}
  .criterion-head>div:first-child{grid-column:1/-1}
  .health-actions{align-items:flex-start}
 }
+
+/* ---- Aportes ---- */
+.import-preview{margin-top:22px;border-top:1px solid #e0e9ea;padding-top:6px}
+.pending-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.pending-actions button{font-size:.8rem;padding:8px 12px}
+.contributions-chart .bar-chart{min-width:620px;padding-top:22px}
+.contributions-chart .bar-labels{margin-top:24px}
+.position-form select{width:100%;min-width:0}
+/* Contains the visually hidden headers, which otherwise widen the page on phones. */
+.table{position:relative}

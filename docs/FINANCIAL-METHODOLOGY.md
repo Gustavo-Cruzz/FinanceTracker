@@ -116,3 +116,15 @@ O worker tenta consultar a página pública de cada ação da carteira no primei
 A página de uma ação descreve Bazin como média anual de proventos de cinco anos dividida por 0,06, enquanto a página institucional de metodologia menciona proventos dos últimos 12 meses. Por essa divergência, o aplicativo apresenta o valor publicado como referência externa, sem afirmar que o recalculou ou preencher dividendos ausentes. Caso não exista observação válida, o preço teto permanece indisponível. O acesso à fonte a partir deste ambiente retornou HTTP 403 na validação inicial; não há garantia de disponibilidade futura.
 
 Também é possível informar, editar ou remover manualmente o preço teto por ação. O valor manual tem prioridade na tela e é identificado com data; não modifica nem apaga o histórico de observações externas. Ao removê-lo, a tela volta a usar o valor da fonte, quando disponível.
+
+## Livro de operações e preço médio
+
+- **Fonte:** extrato de Negociação da B3 (`b3-negociacao`) e lançamentos manuais. O código fracionário (PETR4F) equivale ao lote padrão. Uma linha ilegível, ou em que quantidade × preço não confere com o valor, rejeita o arquivo inteiro.
+- **Identidade:** data, tipo, código, instituição, quantidade e preço, mais a ordem entre linhas idênticas. Períodos sobrepostos não duplicam; duas execuções iguais no mesmo dia contam como duas.
+- **Preço médio:** compras somam quantidade × preço + taxas ao custo. Vendas reduzem o custo na proporção vendida e não alteram o preço médio. Posição zerada reinicia o custo.
+- **Resultado da venda:** quantidade × preço − taxas − custo proporcional, antes de impostos. Não há separação de day trade.
+- **Ordem no dia:** o extrato não traz horário; aplicam-se saldo inicial, eventos, troca de código, compras e vendas, nessa ordem.
+- **Eventos:** desdobramento e grupamento multiplicam a quantidade e mantêm o custo; bonificação soma quantidade e o custo informado; troca de código transfere quantidade e custo. São lançados manualmente.
+- **Saldo inicial sugerido:** quantidade e custo que, aplicados antes da primeira operação, levam o cálculo à posição cadastrada. Só é gravado se o usuário registrar.
+- **Aporte:** compras menos vendas no período, com taxas. Saldos iniciais não entram, porque não têm data de compra conhecida.
+- **Pendências:** venda acima do saldo, quantidade divergente ou código não confirmado na B3/CVM nunca alteram a posição cadastrada.

@@ -75,8 +75,9 @@ export default function PositionsTable({positions, onOpen, onEdit, onDelete}: {p
               <td className="num">{percent(p.allocation_percent, {digits: 1})}</td>
               {onEdit || onDelete ? (
                 <td className="actions">
-                  {onEdit ? <button type="button" onClick={() => onEdit(p)}>Editar</button> : null}
-                  {onDelete ? <button type="button" className="delete" onClick={() => onDelete(p)}>Excluir</button> : null}
+                  {p.ledger_managed ? <small title="Corrija em Aportes">Calculada pelas operações</small> : null}
+                  {onEdit && !p.ledger_managed ? <button type="button" onClick={() => onEdit(p)}>Editar</button> : null}
+                  {onDelete && !p.ledger_managed ? <button type="button" className="delete" onClick={() => onDelete(p)}>Excluir</button> : null}
                 </td>
               ) : null}
             </tr>

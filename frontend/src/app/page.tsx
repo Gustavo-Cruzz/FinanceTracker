@@ -7,6 +7,7 @@ import PositionsManager from '../components/positions-manager';
 import CompanyView from '../components/company-view';
 import Admin from '../components/admin';
 import Compare from '../components/compare';
+import Contributions from '../components/contributions';
 
 const SESSION_KEY = 'carteira-br-session';
 
@@ -38,6 +39,7 @@ function clearSession() {
 const VIEWS = [
   {key: 'visao-geral', label: 'Visão geral'},
   {key: 'carteira', label: 'Carteira'},
+  {key: 'aportes', label: 'Aportes'},
   {key: 'empresa', label: 'Empresas'},
   {key: 'comparar', label: 'Comparar'},
   {key: 'admin', label: 'Administração'},
@@ -104,6 +106,10 @@ export default function Home() {
     setHealth(healthData ?? []);
     if (statusData) setStatus(statusData);
   }, []);
+
+  const reloadPortfolio = useCallback(async () => {
+    if (api) await load(api);
+  }, [api, load]);
 
   // Restore the session (per tab) and the route from the URL.
   useEffect(() => {
@@ -228,6 +234,7 @@ export default function Home() {
         {notice ? <p className="notice" role="status">{notice}</p> : null}
         {route.view === 'visao-geral' ? <Dashboard api={api} portfolio={portfolio} health={health} status={status} onOpen={t => navigate('empresa', t)} onNavigate={v => navigate(v)} refreshing={refreshing} onRefreshQuotes={refreshQuotes} /> : null}
         {route.view === 'carteira' ? <PositionsManager api={api} portfolio={portfolio} onChanged={() => load(api)} onOpen={t => navigate('empresa', t)} /> : null}
+        {route.view === 'aportes' ? <Contributions api={api} onChanged={reloadPortfolio} /> : null}
         {route.view === 'empresa' ? <CompanyView key={selected} api={api} positions={portfolio.positions} ticker={selected} onSelect={t => navigate('empresa', t)} /> : null}
         {route.view === 'comparar' ? <Compare api={api} positions={portfolio.positions} onOpen={t => navigate('empresa', t)} /> : null}
         {route.view === 'admin' ? <Admin api={api} status={status} onReloadStatus={() => load(api).catch(e => setError((e as Error).message))} /> : null}

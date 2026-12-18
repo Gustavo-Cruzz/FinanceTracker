@@ -60,7 +60,7 @@ def summary(db, price_asof=None):
         rows.append({
             'id': position.id, 'ticker': asset.ticker, 'company_id': company.id, 'company': company.name,
             'sector': company.sector, 'logo_url': quote.logo_url if quote else None,
-            'quantity': position.quantity, 'average_price': position.average_price, 'invested': cost,
+            'ledger_managed': position.ledger_managed, 'quantity': position.quantity, 'average_price': position.average_price, 'invested': cost,
             'price': price, 'price_date': price_date, 'price_time': price_time, 'source': source, 'stale': stale,
             'market_value': value, 'unrealized_gain': value - cost if value is not None else None,
             'gain_percent': (value / cost - 1) * 100 if value is not None and cost > 0 else None,

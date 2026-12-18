@@ -17,6 +17,7 @@ from app.services.market import save_observation,estimate_from_capital
 from app.providers.cotahist import latest as official_closes
 from app.services.snapshots import capture_snapshot
 from app.services.backup import run_backup
+from app.services.ledger import register_pending
 from app.services.integrity import check_integrity
 from app.services.benchmark import sync_benchmarks
 from app.services.prudential import sync_prudential
@@ -192,6 +193,8 @@ def run_daily():
             return
         try:
             with Session() as db, httpx.Client(timeout=120,follow_redirects=True) as client:
+                # First: it may create positions and queue their initial sync.
+                register_pending(db,client)
                 run_initial_sync(db,client,current)
                 for name,task in STAGES:
                     run_stage(db,client,current,name,task)
